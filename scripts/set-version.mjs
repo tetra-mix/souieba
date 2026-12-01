@@ -24,5 +24,6 @@ edit("apps/cli/package.json", /^(\s*"version":\s*")[^"]+(")/m, `$1${version}$2`)
 edit("apps/server/src/app.ts", /(export const VERSION = ")[^"]+(")/, `$1${version}$2`);
 edit("skills/souieba/SKILL.md", /^(version:\s*)\S+(\s*)$/m, `$1${version}$2`);
 edit("plugins/souieba/plugin.json", /^(\s*"version":\s*")[^"]+(")/m, `$1${version}$2`);
+edit("plugins/souieba/mcp.json", /("souieba@)[^"]+(")/, `$1${version}$2`);
 writeFileSync(new URL("plugins/souieba/skills/souieba/SKILL.md", root), readFileSync(new URL("skills/souieba/SKILL.md", root), "utf8"));
 console.log(`バージョンを ${version} にしました`);

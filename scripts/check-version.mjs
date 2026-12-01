@@ -11,6 +11,9 @@ const versions = {
   "apps/server/src/app.ts": /export const VERSION = "([^"]+)"/.exec(read("apps/server/src/app.ts"))?.[1],
   "skills/souieba/SKILL.md": /^version:\s*(\S+)\s*$/m.exec(read("skills/souieba/SKILL.md"))?.[1],
   "plugins/souieba/plugin.json": JSON.parse(read("plugins/souieba/plugin.json")).version,
+  "plugins/souieba/mcp.json": /^souieba@(\d+\.\d+\.\d+)$/.exec(
+    JSON.parse(read("plugins/souieba/mcp.json")).mcpServers.souieba.args[1],
+  )?.[1],
   "plugins/souieba/skills/souieba/SKILL.md": /^version:\s*(\S+)\s*$/m.exec(read("plugins/souieba/skills/souieba/SKILL.md"))?.[1],
 };
 const tag = process.argv[2];

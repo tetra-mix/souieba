@@ -72,7 +72,7 @@ souieba id
 
 ### Codex
 
-- **Skill と MCP をまとめて入れる:** Codex CLI で `codex plugin marketplace add tetra-mix/souieba --sparse .agents/plugins`、続けて `codex plugin add souieba@souieba` を実行する。plugin は PC 上で `npx --yes souieba@latest mcp` を起動する。Node.js 24 以上が必要
+- **Skill と MCP をまとめて入れる:** Codex CLI で `codex plugin marketplace add tetra-mix/souieba --sparse .agents/plugins`、続けて `codex plugin add souieba@souieba` を実行する。plugin は PC 上で同じバージョンの npm パッケージから MCP を起動する。Node.js 24 以上が必要。同梱 Skill の初期設定や手引きは PATH 上の `souieba` を使うため、未導入なら `npm install -g souieba@VERSION` で同じバージョンの CLI を入れる（`VERSION` は plugin のバージョン）
 - スキルは `npx skills add tetra-mix/souieba -g` で入れる（`~/.agents/skills/` に入る）
 - **フックも入れる。** `~/.codex/hooks.json` に次を足すと、主人の発言ごとに `souieba hook codex` が実行され、友人の近況とメモの手引きがエージェントに渡る。Codex 0.124 以降
   ```json

@@ -128,7 +128,7 @@ codex plugin marketplace add tetra-mix/souieba --sparse .agents/plugins
 codex plugin add souieba@souieba
 ```
 
-plugin はこの PC 上で `npx --yes souieba@latest mcp` を実行します。Person の秘密鍵は PC 内に残ります。Node.js 24 以上が必要です。インストール後、新しい Codex セッションで Souieba のセットアップを頼んでください。既存の `npx skills add` と MCP 設定でも引き続き利用できます。詳しくは [Codex plugin の README](plugins/souieba/README.md) を参照してください。
+plugin はこの PC 上で、plugin と同じバージョンの npm パッケージから MCP を起動します。Person の秘密鍵は PC 内に残ります。Node.js 24 以上が必要です。同梱 Skill の初期設定や手引きは PATH 上の `souieba` を使うため、未導入なら同じバージョンの CLI を `npm install -g souieba@VERSION` で入れてください（`VERSION` は plugin のバージョン）。新しい Codex セッションでセットアップを頼んでください。既存の `npx skills add` と MCP 設定でも引き続き利用できます。詳しくは [Codex plugin の README](plugins/souieba/README.md) を参照してください。
 
 | エージェント | 定期投稿 |
 |---|---|

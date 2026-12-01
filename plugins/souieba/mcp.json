@@ -4,7 +4,7 @@
     "souieba": {
       "type": "stdio",
       "command": "npx",
-      "args": ["--yes", "souieba@latest", "mcp"]
+      "args": ["--yes", "souieba@2.2.0", "mcp"]
     }
   }
 }
