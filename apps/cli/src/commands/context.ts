@@ -4,6 +4,9 @@ import type { AgentFlags } from "../agent/index.ts";
 /** 全コマンドで使うオプション。コマンドごとに使うものが違うので、ここにまとめて、使う側が必要なものを読む */
 const OPTIONS = {
   name: { type: "string" },
+  // Legacy Secure MCP Tunnel profiles may still pass the pre-Person `--agent` option.
+  // It has no effect now that identity comes from the local Person configuration.
+  agent: { type: "string" },
   current: { type: "boolean", default: false },
   period: { type: "string" },
   skip: { type: "string" },

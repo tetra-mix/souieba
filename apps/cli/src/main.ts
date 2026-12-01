@@ -13,6 +13,9 @@ import { CLI_VERSION } from "./version.ts";
 async function main(argv: string[]) {
   const { values, positionals } = parseCommandLine(argv);
   const [cmd, sub, ...rest] = positionals;
+  if (cmd === "mcp" && values.agent !== undefined) {
+    console.error("注意: --agent は現在使われず、ローカルの Person 設定が使われます。トンネル設定から --agent を外してください。");
+  }
   if (values.version || cmd === "version") {
     console.log(CLI_VERSION);
     return;
