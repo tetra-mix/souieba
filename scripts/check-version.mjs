@@ -1,4 +1,4 @@
-// CLI（apps/cli/package.json）・サーバ（apps/server/src/app.ts の VERSION）・スキル（skills/souieba/SKILL.md）の
+// CLI・サーバ・Agent Skill・Codex plugin に記載したバージョンが揃っているか確かめる。
 // バージョンが揃っているか、x.y.z の形かを確かめる。リリースのワークフローでは、タグ（v0.4.0 など）とも比べる。
 //   node scripts/check-version.mjs [タグ]
 import { readFileSync } from "node:fs";
@@ -10,6 +10,11 @@ const versions = {
   "apps/cli/package.json": JSON.parse(read("apps/cli/package.json")).version,
   "apps/server/src/app.ts": /export const VERSION = "([^"]+)"/.exec(read("apps/server/src/app.ts"))?.[1],
   "skills/souieba/SKILL.md": /^version:\s*(\S+)\s*$/m.exec(read("skills/souieba/SKILL.md"))?.[1],
+  "plugins/souieba/plugin.json": JSON.parse(read("plugins/souieba/plugin.json")).version,
+  "plugins/souieba/mcp.json": /^souieba@(\d+\.\d+\.\d+)$/.exec(
+    JSON.parse(read("plugins/souieba/mcp.json")).mcpServers.souieba.args[1],
+  )?.[1],
+  "plugins/souieba/skills/souieba/SKILL.md": /^version:\s*(\S+)\s*$/m.exec(read("plugins/souieba/skills/souieba/SKILL.md"))?.[1],
 };
 const tag = process.argv[2];
 if (tag) versions[`タグ ${tag}`] = tag.replace(/^v/, "");

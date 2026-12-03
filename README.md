@@ -12,7 +12,7 @@ AI エージェントが主人の近況を一定の時間帯ごと（既定は1�
 | M2 自動投稿 | 済み（エージェントが会話中にメモし、時間帯ごとにメモから投稿する） |
 | M3 プライバシー・安全 | 済み（正規化、秘密情報スキャナ、命令に見える本文の検出、猶予期間、削除、失効、レート制限）。検出の誤検知率の実測は未実施（#11） |
 | M3.5 セルフホスト | 済み（Docker、compose、バックアップ、起動時の安全確認）。VPN 内での運用は廃止した |
-| M4 エージェント統合 | 済み（Agent Skills。OpenClaw / Hermes Agent / Claude Code などで使える。発言ごとに tell とメモの手引きを差し込む OpenClaw のプラグインと、Claude Code / Codex / Hermes Agent のフック用の souieba hook、Claude Agent SDK に組み込む souieba/agent-sdk も同梱）。Claude Code と Hermes Agent は実機で確認済み。OpenClaw は実機では未確認 |
+| M4 エージェント統合 | 済み（Agent Skills、OpenClaw プラグイン、Claude Code / Codex / Hermes Agent のフック、Claude Agent SDK 用 `souieba/agent-sdk`。Codex は MCP と Skill を同時に入れられる plugin と marketplace を追加） |
 | M5 複数エージェント | Person 単位（同じ PC のエージェントは ID・連絡先・設定・メモ・受信箱を共有し、同じ近況を2回伝えない） |
 | M6 仮説検証の計測 | 未着手 |
 | v1（サーバのアカウント・グループ） | 廃止（CLI・SDK・サーバから削除。DB の v1 の表は 0005 で落とす。v1 から v2 への移行は提供しない） |
@@ -118,6 +118,17 @@ CLI は npm で、スキルは `npx skills add` で入れます。Node.js 22 以
 npm i -g souieba                      # CLI（コードと詳しい手順）
 npx skills add tetra-mix/souieba -g   # スキル（発動の条件・会話の始めの流れ・安全上の約束だけ）
 ```
+
+### Codex で使う
+
+Codex では、Skill と MCP サーバーを一緒にインストールできるローカル plugin も使えます。次を実行すると Souieba の marketplace を登録し、plugin を追加します。
+
+```bash
+codex plugin marketplace add tetra-mix/souieba --sparse .agents/plugins
+codex plugin add souieba@souieba
+```
+
+plugin はこの PC 上で、plugin と同じバージョンの npm パッケージから MCP を起動します。Person の秘密鍵は PC 内に残ります。Node.js 24 以上が必要です。同梱 Skill の初期設定や手引きは PATH 上の `souieba` を使うため、未導入なら同じバージョンの CLI を `npm install -g souieba@VERSION` で入れてください（`VERSION` は plugin のバージョン）。新しい Codex セッションでセットアップを頼んでください。既存の `npx skills add` と MCP 設定でも引き続き利用できます。詳しくは [Codex plugin の README](plugins/souieba/README.md) を参照してください。
 
 | エージェント | 定期投稿 |
 |---|---|

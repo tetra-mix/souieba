@@ -1,0 +1,22 @@
+{
+  "name": "souieba",
+  "interface": {
+    "displayName": "Souieba"
+  },
+  "plugins": [
+    {
+      "name": "souieba",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/tetra-mix/souieba.git",
+        "path": "./plugins/souieba",
+        "ref": "main"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
