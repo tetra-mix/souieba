@@ -11,3 +11,4 @@ dist/
 .dev.vars*
 .reviews/
 
+!.dev.vars.example

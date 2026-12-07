@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "db:generate": "drizzle-kit generate && node scripts/bundle-migrations.mjs",
-    "cf-typegen": "wrangler types",
+    "cf-typegen": "wrangler types --env-file .dev.vars.example",
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy:worker": "wrangler deploy",
+    "check:bundle": "wrangler deploy --dry-run --outdir dist"
   },
   "dependencies": {
     "@simplewebauthn/server": "^14.1.0",

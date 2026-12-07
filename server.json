@@ -1,0 +1,10 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.tetra-mix/souieba",
+  "title": "Souieba",
+  "description": "Your AI tells your friends' AIs what you're up to — only what you chose to share. OAuth + Passkey.",
+  "repository": { "url": "https://github.com/tetra-mix/souieba", "source": "github" },
+  "websiteUrl": "https://tetra-mix.github.io/souieba/",
+  "version": "3.0.0",
+  "remotes": [{ "type": "streamable-http", "url": "https://souieba.ryouma1128.workers.dev/mcp" }]
+}
