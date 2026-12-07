@@ -13,7 +13,7 @@ import { conflict } from "../errors.ts";
 import { audit } from "./audit.ts";
 import { isBlocked, isConnected } from "./connections.ts";
 import type { Ctx } from "./context.ts";
-import { activeGroupProject, activeMemberIds, activeParticipantIds, deniedClassifications, membership, sharesActiveGroup } from "./groups.ts";
+import { activeGroupProject, activeMemberIds, activeParticipantIds, deniedClassifications, membership, sharedGroupIds, sharesActiveGroup } from "./groups.ts";
 import { getPerson } from "./persons.ts";
 import { type Classification, DEFAULT_RULES, type ShareRules, normalizeRules } from "./policy-types.ts";
 import { requireBinding, requireProject } from "./projects.ts";
@@ -85,8 +85,13 @@ export function resolveRecipients(
   for (const pid of rules.targets.persons) {
     // 個人は、接続済みか、同じグループにいる人だけ
     if (!getPerson(ctx, pid)) out.unreachable.push({ type: "person", id: pid, reason: "not_found" });
-    else if (isConnected(ctx, owner, pid) || sharesActiveGroup(ctx, owner, pid)) add(pid, { type: "person" });
-    else out.unreachable.push({ type: "person", id: pid, reason: "not_connected" });
+    else if (isConnected(ctx, owner, pid)) add(pid, { type: "person" });
+    else if (sharesActiveGroup(ctx, owner, pid)) {
+      // つながっておらず、同じグループにいるから届く人には、そのグループの方針も効く（どれか1つのグループが許せば届く）
+      if (!content || sharedGroupIds(ctx, owner, pid).some((gid) => !deniedClassifications(ctx, gid).includes(content.classification))) {
+        add(pid, { type: "person" });
+      }
+    } else out.unreachable.push({ type: "person", id: pid, reason: "not_connected" });
   }
   for (const gid of rules.targets.groups) {
     if (!membership(ctx, gid, owner)) {

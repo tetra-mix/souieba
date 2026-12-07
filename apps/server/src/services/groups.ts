@@ -77,9 +77,14 @@ export function activeMemberIds(ctx: Ctx, groupId: string): string[] {
     .map((r) => r.personId);
 }
 
-export function sharesActiveGroup(ctx: Ctx, x: string, y: string): boolean {
+/** 二人がともに参加しているグループ */
+export function sharedGroupIds(ctx: Ctx, x: string, y: string): string[] {
   const mine = new Set(myGroupIds(ctx, x));
-  return myGroupIds(ctx, y).some((g) => mine.has(g));
+  return myGroupIds(ctx, y).filter((g) => mine.has(g));
+}
+
+export function sharesActiveGroup(ctx: Ctx, x: string, y: string): boolean {
+  return sharedGroupIds(ctx, x, y).length > 0;
 }
 
 export function activeGroupProject(ctx: Ctx, groupProjectId: string) {

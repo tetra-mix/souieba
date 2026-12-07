@@ -503,8 +503,8 @@ describe("共有と配信", () => {
     // 重複は1つにまとめる（B は個人・グループ・グループのプロジェクトの3経路）
     expect((await send(t1.data.bindingId, "会話1の進捗です")).data.deliveredTo).toBe(1);
     expect((await send(t2.data.bindingId, "会話2の進捗です")).data.deliveredTo).toBe(2);
-    // result はグループの方針で禁止。B は個人の経路で届く、C はグループ経由だけなので届かない
-    expect((await send(t2.data.bindingId, "論文が採録された", "result")).data.deliveredTo).toBe(1);
+    // result はグループの方針で禁止。C はグループ経由だけ、B も個人の宛先だがグループでしかつながっていないので届かない
+    expect((await send(t2.data.bindingId, "論文が採録された", "result")).data.deliveredTo).toBe(0);
     expect((await hostC.tool("souieba_context_get")).data.context).toContain("会話2");
     const bGot = await hostB.tool("souieba_context_get");
     expect(bGot.data.context).toContain("会話1");

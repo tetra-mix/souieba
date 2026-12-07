@@ -4,7 +4,7 @@
 
 - 単位はプロジェクト（本人のもの）と会話（thread。プロジェクトに紐づく）。会話に設定がなければプロジェクトの設定を使う。
 - ルール: `enabled`・`targets`（groups・groupProjects・persons）・`excludes`・`classifications`（progress・method・result・life）・`allowSensitive`。既定は `enabled: false`。
-- 宛先の解決（`resolveRecipients`）: targets から人を集め、つながっていない人・グループにいない人・プロジェクトに参加していない人は「届かない」として除き、excludes を引き、同じ人は1回にまとめる。グループの方針（届けない分類）は、そのグループ経由の宛先にだけ効く。
+- 宛先の解決（`resolveRecipients`）: targets から人を集め、つながっていない人・グループにいない人・プロジェクトに参加していない人は「届かない」として除き、excludes を引き、同じ人は1回にまとめる。グループの方針（届けない分類）は、そのグループ経由の宛先と、つながっておらず同じグループにいるから届く個人の宛先に効く（共通のグループのどれか1つが許せば届く）。
 - 保存は `revision` で楽観的に排他する。古い revision の保存は 409。
 
 ## 広げる・狭める
