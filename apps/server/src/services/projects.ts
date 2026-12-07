@@ -2,7 +2,7 @@
  * 自分の Project と、会話（スレッド）の紐づけ。
  * 紐づけは AI ホストとの接続ごとに持ち、他の接続・アカウントの紐づけは使えない（クライアントの自己申告だけで宛先を決めないため）。
  */
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { bindings, projects, shareSettings } from "../db/schema.ts";
 import { newId } from "../lib/crypto.ts";
 import { badRequest, notFound } from "../errors.ts";
@@ -65,10 +65,10 @@ export function deleteProject(ctx: Ctx, me: string, projectId: string) {
   const now = ctx.now.toISOString();
   ctx.db.transaction(() => {
     ctx.db.update(projects).set({ deletedAt: now }).where(eq(projects.id, projectId)).run();
-    const bs = ctx.db.select({ id: bindings.id }).from(bindings).where(eq(bindings.projectId, projectId)).all();
+    const bs = ctx.db.select({ id: bindings.id }).from(bindings).where(eq(bindings.projectId, projectId));
+    ctx.db.delete(shareSettings).where(and(eq(shareSettings.scopeType, "thread"), inArray(shareSettings.scopeId, bs))).run();
     ctx.db.update(bindings).set({ deletedAt: now }).where(eq(bindings.projectId, projectId)).run();
     ctx.db.delete(shareSettings).where(and(eq(shareSettings.scopeType, "project"), eq(shareSettings.scopeId, projectId))).run();
-    for (const b of bs) ctx.db.delete(shareSettings).where(and(eq(shareSettings.scopeType, "thread"), eq(shareSettings.scopeId, b.id))).run();
   });
   audit(ctx, { actorId: me, action: "project.delete", target: projectId });
 }

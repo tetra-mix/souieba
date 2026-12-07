@@ -145,11 +145,10 @@ export function endAgentSessions(ctx: Ctx, accountId: string) {
   const now = ctx.now.toISOString();
   const mine = ctx.db.select({ id: agentConnections.id }).from(agentConnections).where(eq(agentConnections.accountId, accountId));
   const ids = mine.all().map((r) => r.id);
-  ctx.db.transaction(() => {
-    ctx.db.update(oauthTokens).set({ revokedAt: now }).where(and(inArray(oauthTokens.connectionId, mine), isNull(oauthTokens.revokedAt))).run();
-    ctx.db.delete(oauthCodes).where(eq(oauthCodes.accountId, accountId)).run();
-    for (const id of ids) stopSubscriptionsForConnection(ctx, id);
-  });
+  // 呼び出し側のトランザクションの中でも使うので、ここでは開かない（await を挟まないので途中で別の要求は入らない）
+  ctx.db.update(oauthTokens).set({ revokedAt: now }).where(and(inArray(oauthTokens.connectionId, mine), isNull(oauthTokens.revokedAt))).run();
+  ctx.db.delete(oauthCodes).where(eq(oauthCodes.accountId, accountId)).run();
+  for (const id of ids) stopSubscriptionsForConnection(ctx, id);
 }
 
 /** 本人のデータの書き出し（JSON） */
@@ -192,14 +191,11 @@ export function exportAccount(ctx: Ctx, accountId: string, personId: string) {
  */
 export function deleteAccount(ctx: Ctx, accountId: string, personId: string) {
   const now = ctx.now.toISOString();
-  const myConnections = ctx.db.select({ id: agentConnections.id }).from(agentConnections).where(eq(agentConnections.accountId, accountId)).all();
   ctx.db.transaction(() => {
-    const myContexts = ctx.db.select({ id: sharedContexts.id }).from(sharedContexts).where(eq(sharedContexts.ownerId, personId)).all().map((r) => r.id);
+    const myContexts = ctx.db.select({ id: sharedContexts.id }).from(sharedContexts).where(eq(sharedContexts.ownerId, personId));
+    ctx.db.update(deliveries).set({ status: "revoked" }).where(and(inArray(deliveries.contextId, myContexts), eq(deliveries.status, "pending"))).run();
+    ctx.db.update(deliveries).set({ renderedBody: null }).where(inArray(deliveries.contextId, myContexts)).run();
     ctx.db.update(sharedContexts).set({ status: "deleted", body: null }).where(eq(sharedContexts.ownerId, personId)).run();
-    for (const id of myContexts) {
-      ctx.db.update(deliveries).set({ status: "revoked", renderedBody: null }).where(and(eq(deliveries.contextId, id), eq(deliveries.status, "pending"))).run();
-      ctx.db.update(deliveries).set({ renderedBody: null }).where(eq(deliveries.contextId, id)).run();
-    }
     ctx.db.delete(deliveries).where(eq(deliveries.recipientId, personId)).run();
     ctx.db.update(connections).set({ status: "revoked", updatedAt: now }).where(and(or(eq(connections.personA, personId), eq(connections.personB, personId)), inArray(connections.status, ["pending", "accepted"]))).run();
     ctx.db.update(groupMembers).set({ state: "left", updatedAt: now }).where(eq(groupMembers.personId, personId)).run();
@@ -211,8 +207,8 @@ export function deleteAccount(ctx: Ctx, accountId: string, personId: string) {
     ctx.db.delete(shareSettings).where(eq(shareSettings.ownerId, personId)).run();
     ctx.db.update(pendingActions).set({ status: "cancelled", decidedAt: now }).where(and(eq(pendingActions.personId, personId), eq(pendingActions.status, "pending"))).run();
     ctx.db.update(subscriptions).set({ status: "stopped", updatedAt: now }).where(eq(subscriptions.personId, personId)).run();
+    endAgentSessions(ctx, accountId);
     ctx.db.update(agentConnections).set({ revokedAt: now }).where(and(eq(agentConnections.accountId, accountId), isNull(agentConnections.revokedAt))).run();
-    for (const c of myConnections) ctx.db.update(oauthTokens).set({ revokedAt: now }).where(eq(oauthTokens.connectionId, c.id)).run();
     ctx.db.delete(passkeys).where(eq(passkeys.accountId, accountId)).run();
     ctx.db.delete(webSessions).where(eq(webSessions.accountId, accountId)).run();
     ctx.db.update(persons).set({ displayName: "削除されたユーザー", deletedAt: now }).where(eq(persons.id, personId)).run();

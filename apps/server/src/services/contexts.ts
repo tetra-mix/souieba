@@ -11,7 +11,7 @@ import { newId, newSecret } from "../lib/crypto.ts";
 import { DAY_MS, HOUR_MS, MINUTE_MS, isoAfter } from "../lib/time.ts";
 import { badRequest, conflict, gone, notFound, tooManyRequests } from "../errors.ts";
 import { audit } from "./audit.ts";
-import type { Ctx, Principal } from "./context.ts";
+import { type Ctx, type Principal, requireConnectionId } from "./context.ts";
 import { enqueueContextAvailable } from "./events.ts";
 import { getPerson } from "./persons.ts";
 import { effectiveSettings, resolveRecipients } from "./policy.ts";
@@ -35,11 +35,6 @@ export type CreateInput = {
   idempotencyKey: string;
   ttlHours?: number;
 };
-
-function requireConnectionId(p: Principal): string {
-  if (!p.connectionId) throw badRequest("mcp_only", "この操作は AI ホストからだけ行えます");
-  return p.connectionId;
-}
 
 /** 近況候補を送る（FR-05, FR-06）。保存済みの共有設定と Safety Filter を通ったものだけ配信する */
 export function createContext(ctx: Ctx, p: Principal, input: CreateInput) {

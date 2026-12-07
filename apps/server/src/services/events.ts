@@ -11,7 +11,7 @@ import { DAY_MS, HOUR_MS, MINUTE_MS, isoAfter } from "../lib/time.ts";
 import { badRequest } from "../errors.ts";
 import { isPublicHostname } from "../net.ts";
 import { audit } from "./audit.ts";
-import type { Ctx, Principal } from "./context.ts";
+import { type Ctx, type Principal, requireConnectionId } from "./context.ts";
 
 export const CONTEXT_AVAILABLE = "friend.context.available";
 
@@ -153,11 +153,6 @@ async function verifyCallback(fetcher: Fetcher, url: string, secret: string, sub
   if (typeof echoed !== "string" || !(await timingSafeEqual(echoed, challenge))) throw new CallbackEndpointError("challenge_failed");
 }
 
-function requireConnection(p: Principal): string {
-  if (!p.connectionId) throw badRequest("mcp_only", "この操作は AI ホストからだけ行えます");
-  return p.connectionId;
-}
-
 /** 主体・URL・イベント名・引数から決まる購読 ID */
 async function subscriptionId(personId: string, connectionId: string, url: string, name: string, args: Record<string, unknown> | undefined) {
   return `sub_${(await sha256(`${personId}|${connectionId}|${url}|${name}|${canonicalJson(args ?? {})}`)).slice(0, 32)}`;
@@ -174,7 +169,7 @@ function checkSubscriptionLimit(ctx: Ctx, personId: string, id: string) {
 }
 
 export async function subscribe(ctx: Ctx, p: Principal, params: SubscribeParams, fetcher: Fetcher, box: SecretBox) {
-  const connectionId = requireConnection(p);
+  const connectionId = requireConnectionId(p);
   if (params.name !== CONTEXT_AVAILABLE) throw badRequest("unknown_event", "不明なイベントです");
   if (params.arguments && Object.keys(params.arguments).length > 0) throw badRequest("invalid_arguments", "このイベントは引数を取りません");
   if (params.delivery?.mode !== "webhook") throw badRequest("unsupported_delivery", "webhook だけに対応しています");
@@ -211,7 +206,7 @@ export async function subscribe(ctx: Ctx, p: Principal, params: SubscribeParams,
 }
 
 export async function unsubscribe(ctx: Ctx, p: Principal, params: { name: string; arguments?: Record<string, unknown>; delivery: { mode: string; url: string } }) {
-  const connectionId = requireConnection(p);
+  const connectionId = requireConnectionId(p);
   let url: string;
   try {
     url = new URL(params.delivery?.url).toString();
