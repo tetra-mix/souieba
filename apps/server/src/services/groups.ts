@@ -15,6 +15,16 @@ import { checkName, describeReasons } from "./safety.ts";
 const MAX_GROUPS_PER_PERSON = 50;
 const MAX_PROJECTS_PER_GROUP = 50;
 
+/** グループを抜けた・外された人の、そのグループのプロジェクトへの参加もやめる（戻っても自動では復活しない） */
+function leaveAllProjects(ctx: Ctx, groupId: string, personId: string, now: string) {
+  const pids = ctx.db.select({ id: groupProjects.id }).from(groupProjects).where(eq(groupProjects.groupId, groupId));
+  ctx.db
+    .update(groupProjectMembers)
+    .set({ state: "left", updatedAt: now })
+    .where(and(eq(groupProjectMembers.personId, personId), inArray(groupProjectMembers.groupProjectId, pids)))
+    .run();
+}
+
 function validName(raw: string, what: string): string {
   const r = checkName(raw, 60);
   if (!r.ok) throw badRequest("invalid_name", `${what}に使えないものが含まれています（${describeReasons(r.reasons)}）`);
@@ -148,8 +158,10 @@ export function joinGroup(ctx: Ctx, personId: string, groupId: string, groupProj
     .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.personId, personId)))
     .get();
   if (existing?.state === "removed") throw forbidden("このグループには参加できません");
+  if (existing?.state !== "active" && myGroupIds(ctx, personId).length >= MAX_GROUPS_PER_PERSON) {
+    throw badRequest("limit_reached", "参加できるグループの数の上限です");
+  }
   if (!existing) {
-    if (myGroupIds(ctx, personId).length >= MAX_GROUPS_PER_PERSON) throw badRequest("limit_reached", "参加できるグループの数の上限です");
     ctx.db.insert(groupMembers).values({ groupId, personId, role: "member", state: "active", createdAt: now, updatedAt: now }).run();
   } else if (existing.state !== "active") {
     ctx.db
@@ -178,6 +190,7 @@ export function leaveGroup(ctx: Ctx, me: string, groupId: string) {
       .set({ state: "left", updatedAt: now })
       .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.personId, me)))
       .run();
+    leaveAllProjects(ctx, groupId, me, now);
   });
   audit(ctx, { actorId: me, action: m.role === "owner" ? "group.close" : "group.leave", target: groupId });
 }
@@ -186,11 +199,15 @@ export function removeMember(ctx: Ctx, me: string, groupId: string, personId: st
   requireOwner(ctx, groupId, me);
   if (personId === me) throw badRequest("invalid_target", "自分は外せません。グループを閉じるときは退出してください");
   requireMember(ctx, groupId, personId);
-  ctx.db
-    .update(groupMembers)
-    .set({ state: "removed", updatedAt: ctx.now.toISOString() })
-    .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.personId, personId)))
-    .run();
+  const now = ctx.now.toISOString();
+  ctx.db.transaction(() => {
+    ctx.db
+      .update(groupMembers)
+      .set({ state: "removed", updatedAt: now })
+      .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.personId, personId)))
+      .run();
+    leaveAllProjects(ctx, groupId, personId, now);
+  });
   audit(ctx, { actorId: me, action: "group.remove_member", target: groupId });
 }
 

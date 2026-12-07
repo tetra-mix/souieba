@@ -158,6 +158,21 @@ function requireConnection(p: Principal): string {
   return p.connectionId;
 }
 
+/** 主体・URL・イベント名・引数から決まる購読 ID */
+async function subscriptionId(personId: string, connectionId: string, url: string, name: string, args: Record<string, unknown> | undefined) {
+  return `sub_${(await sha256(`${personId}|${connectionId}|${url}|${name}|${canonicalJson(args ?? {})}`)).slice(0, 32)}`;
+}
+
+/** 上限の確認。すでに有効な同じ購読の更新は数えない */
+function checkSubscriptionLimit(ctx: Ctx, personId: string, id: string) {
+  const active = ctx.db
+    .select({ id: subscriptions.id })
+    .from(subscriptions)
+    .where(and(eq(subscriptions.personId, personId), eq(subscriptions.status, "active"), gt(subscriptions.expiresAt, ctx.now.toISOString())))
+    .all();
+  if (!active.some((r) => r.id === id) && active.length >= MAX_SUBSCRIPTIONS_PER_PERSON) throw badRequest("limit_reached", "購読の数の上限です");
+}
+
 export async function subscribe(ctx: Ctx, p: Principal, params: SubscribeParams, fetcher: Fetcher, box: SecretBox) {
   const connectionId = requireConnection(p);
   if (params.name !== CONTEXT_AVAILABLE) throw badRequest("unknown_event", "不明なイベントです");
@@ -169,15 +184,10 @@ export async function subscribe(ctx: Ctx, p: Principal, params: SubscribeParams,
   if (typeof requested !== "number" || !Number.isFinite(requested) || requested <= 0) throw badRequest("invalid_ttl", "ttlMs が不正です");
   const ttl = Math.min(Math.max(requested, MIN_TTL_MS), MAX_TTL_MS);
 
-  // 主体・URL・イベント名・引数から決まる ID。同じ購読をもう一度呼ぶと、期限と秘密を更新する
-  const id = `sub_${(await sha256(`${p.personId}|${connectionId}|${url}|${params.name}|${canonicalJson(params.arguments ?? {})}`)).slice(0, 32)}`;
+  // 同じ購読をもう一度呼ぶと、期限と秘密を更新する
+  const id = await subscriptionId(p.personId, connectionId, url, params.name, params.arguments);
   const existing = ctx.db.select().from(subscriptions).where(eq(subscriptions.id, id)).get();
-  const active = ctx.db
-    .select({ id: subscriptions.id })
-    .from(subscriptions)
-    .where(and(eq(subscriptions.personId, p.personId), eq(subscriptions.status, "active"), gt(subscriptions.expiresAt, ctx.now.toISOString())))
-    .all();
-  if (!existing && active.length >= MAX_SUBSCRIPTIONS_PER_PERSON) throw badRequest("limit_reached", "購読の数の上限です");
+  checkSubscriptionLimit(ctx, p.personId, id);
 
   // 秘密が同じで、確認から1日以内の有効な購読なら、到達性の確認を省く
   const sameSecret = existing ? (await box.open(existing.secretEnc, id).catch(() => null)) === params.delivery.secret : false;
@@ -187,18 +197,14 @@ export async function subscribe(ctx: Ctx, p: Principal, params: SubscribeParams,
   const now = ctx.now.toISOString();
   const expiresAt = isoAfter(ctx.now, ttl);
   const secretEnc = await box.seal(params.delivery.secret, id);
-  if (existing) {
-    ctx.db
-      .update(subscriptions)
-      .set({ secretEnc, status: "active", expiresAt, updatedAt: recentlyVerified ? existing.updatedAt : now })
-      .where(eq(subscriptions.id, id))
-      .run();
-  } else {
-    ctx.db
-      .insert(subscriptions)
-      .values({ id, personId: p.personId, connectionId, eventName: params.name, url, secretEnc, status: "active", createdAt: now, updatedAt: now, expiresAt })
-      .run();
-  }
+  // 確認の通信を待つあいだに別の要求が入りうるので、書き込みの直前に上限を確かめ直し、挿入か更新かを1文で行う
+  checkSubscriptionLimit(ctx, p.personId, id);
+  const updatedAt = recentlyVerified && existing ? existing.updatedAt : now;
+  ctx.db
+    .insert(subscriptions)
+    .values({ id, personId: p.personId, connectionId, eventName: params.name, url, secretEnc, status: "active", createdAt: now, updatedAt, expiresAt })
+    .onConflictDoUpdate({ target: subscriptions.id, set: { secretEnc, status: "active", expiresAt, updatedAt } })
+    .run();
   audit(ctx, { actorId: p.personId, action: "events.subscribe", target: id });
   // 本文は Pull で取り直せるので、過去のイベントは再送しない（cursor は null）
   return { id, refreshBefore: expiresAt, cursor: null, truncated: false };
@@ -212,7 +218,7 @@ export async function unsubscribe(ctx: Ctx, p: Principal, params: { name: string
   } catch {
     return {};
   }
-  const id = `sub_${(await sha256(`${p.personId}|${connectionId}|${url}|${params.name}|${canonicalJson(params.arguments ?? {})}`)).slice(0, 32)}`;
+  const id = await subscriptionId(p.personId, connectionId, url, params.name, params.arguments);
   ctx.db
     .update(subscriptions)
     .set({ status: "stopped", updatedAt: ctx.now.toISOString() })

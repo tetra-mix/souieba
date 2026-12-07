@@ -307,7 +307,7 @@ export function createApp(deps: AppDeps) {
         await mailer({
           to: email,
           subject: "Souieba: Passkey を作り直しました",
-          text: `メールの確認コードで Souieba のアカウントを復旧し、新しい Passkey を作りました。これまでの Passkey とログインはすべて無効になりました。\n\n心当たりがなければ、すぐに ${config.publicUrl}/recover から復旧し直し、アカウントの画面で AI ホストの接続を確かめてください。`,
+          text: `メールの確認コードで Souieba のアカウントを復旧し、新しい Passkey を作りました。これまでの Passkey とログイン、AI ホストに渡したアクセスはすべて無効になりました。AI ホストからは、もう一度 Souieba に接続し直してください。\n\n心当たりがなければ、すぐに ${config.publicUrl}/recover から復旧し直し、アカウントの画面で AI ホストの接続を確かめてください。`,
         }).catch(() => undefined);
       }
     }

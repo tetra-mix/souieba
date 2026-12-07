@@ -103,6 +103,7 @@ describe("登録・招待", () => {
   it("メールで復旧し、新しい Passkey を登録すると、古い Passkey とセッションは無効になり、メールで知らせる", async () => {
     const h = harness();
     const old = await h.signup("a@example.com", "あおい");
+    const host = await h.connectHost(old);
     const b = h.browser();
     const s = await b.api("POST", "/api/email/start", { email: "a@example.com", purpose: "recover" });
     await b.api("POST", "/api/email/verify", { challengeId: s.body.data.challengeId, code: h.lastCode("a@example.com") });
@@ -114,6 +115,8 @@ describe("登録・招待", () => {
     expect(r.status).toBe(200);
     expect((await b.api("GET", "/api/me")).body.data.passkeys).toHaveLength(1);
     expect((await old.api("GET", "/api/me")).status).toBe(401);
+    // 乗っ取った人が繋いでいた AI ホストも使えなくなる
+    expect((await host.rpc("tools/list")).status).toBe(401);
     expect(h.mail.at(-1)?.subject).toContain("Passkey を作り直しました");
   });
 
@@ -397,6 +400,52 @@ describe("共有と配信", () => {
     expect(viaHost.error.code).toBe("confirm_on_web");
     const viaWeb = await a.api("POST", "/api/app/call", { name: "souieba_app_decide", arguments: { pendingId, decision: "apply" } });
     expect(viaWeb.status).toBe(200);
+  });
+
+  it("ブロック解除・グループのプロジェクトへの参加・方針の緩和は、AI ホストからはできない", async () => {
+    const h = harness();
+    const a = await h.signup("a@example.com", "あおい");
+    const b = await h.signup("b@example.com", "ぶんた");
+    const call = (u: typeof a, name: string, args: unknown) => u.api("POST", "/api/app/call", { name, arguments: args });
+    const g = await call(a, "souieba_app_group", { action: "create", name: "研究室" });
+    const groupId = g.body.data.groupId;
+    const gp = await call(a, "souieba_app_group", { action: "create_project", groupId, name: "実験" });
+    await call(a, "souieba_app_group", { action: "leave_project", groupProjectId: gp.body.data.groupProjectId });
+    await call(a, "souieba_app_group", { action: "set_policy", groupId, deniedClassifications: ["life"] });
+    await call(a, "souieba_app_connection", { personId: b.personId, response: "block" });
+    const host = await h.connectHost(a, { ui: true });
+    const un = await host.tool("souieba_connection_respond", { personId: b.personId, response: "unblock" });
+    expect(un.error.code).toBe("confirm_on_web");
+    const un2 = await host.tool("souieba_app_connection", { personId: b.personId, response: "unblock" });
+    expect(un2.error.code).toBe("confirm_on_web");
+    const join = await host.tool("souieba_app_group", { action: "join_project", groupProjectId: gp.body.data.groupProjectId });
+    expect(join.error.code).toBe("confirm_on_web");
+    const relax = await host.tool("souieba_app_group", { action: "set_policy", groupId, deniedClassifications: [] });
+    expect(relax.error.code).toBe("confirm_on_web");
+    // 狭める変更は AI ホストからでもできる
+    const tighten = await host.tool("souieba_app_group", { action: "set_policy", groupId, deniedClassifications: ["life", "method"] });
+    expect(tighten.ok).toBe(true);
+    expect((await call(a, "souieba_app_connection", { personId: b.personId, response: "unblock" })).status).toBe(200);
+  });
+
+  it("グループを抜けて招待で戻っても、以前のプロジェクトへの参加は戻らない", async () => {
+    const h = harness();
+    const a = await h.signup("a@example.com", "あおい");
+    const b = await h.signup("b@example.com", "ぶんた");
+    const call = (u: typeof a, name: string, args: unknown) => u.api("POST", "/api/app/call", { name, arguments: args });
+    const groupId = (await call(a, "souieba_app_group", { action: "create", name: "研究室" })).body.data.groupId;
+    const groupProjectId = (await call(a, "souieba_app_group", { action: "create_project", groupId, name: "実験" })).body.data.groupProjectId;
+    const invite = async () => {
+      const inv = await call(a, "souieba_app_invite", { action: "create", kind: "group", groupId, groupProjectIds: [groupProjectId] });
+      return new URL(inv.body.data.url).hash.slice(1);
+    };
+    await b.api("POST", "/api/invites/accept", { code: await invite() });
+    const joined = (await call(b, "souieba_app_snapshot", {})).body.data.groups[0].projects[0].joined;
+    expect(joined).toBe(true);
+    await call(b, "souieba_app_group", { action: "leave", groupId });
+    const inv2 = await call(a, "souieba_app_invite", { action: "create", kind: "group", groupId });
+    await b.api("POST", "/api/invites/accept", { code: new URL(inv2.body.data.url).hash.slice(1) });
+    expect((await call(b, "souieba_app_snapshot", {})).body.data.groups[0].projects[0].joined).toBe(false);
   });
 
   it("接続の承認をエージェントに頼むと確認待ちになる", async () => {

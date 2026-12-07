@@ -162,7 +162,8 @@ export function getNextContext(ctx: Ctx, p: Principal) {
   const me = p.personId;
   const now = ctx.now.toISOString();
   return ctx.db.transaction(() => {
-    for (let round = 0; round < 10; round++) {
+    // 届けられなくなった行は skipped にして進むので、回すたびに候補は減る。1回の呼び出しの上限は 50×20 行
+    for (let round = 0; round < 50; round++) {
       const candidates = ctx.db
         .select()
         .from(deliveries)

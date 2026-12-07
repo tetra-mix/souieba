@@ -157,12 +157,14 @@ export function Authorize({ me }: { me: Me | null }) {
             <dd className="m-0 font-mono text-sm break-all">{check.redirectHost}</dd>
           </dl>
           {read.length > 0 && (
-            <Fieldset.Root className="m-0 flex flex-col gap-1 border-0 p-0">
-              <Fieldset.Legend className="mb-1 text-[15px] font-bold">読むこと</Fieldset.Legend>
-              {read.map((s) => (
-                <CheckboxField key={s.scope} checked={chosen.has(s.scope)} onChange={(v) => toggle(s.scope, v)} label={s.label} />
-              ))}
-            </Fieldset.Root>
+            <section aria-labelledby="read-scopes" className="flex flex-col gap-1">
+              <h2 id="read-scopes" className="m-0 mb-1 text-[15px] font-bold">読むこと（受け取りに要るので、常に許可します）</h2>
+              <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-[15px]">
+                {read.map((s) => (
+                  <li key={s.scope}>{s.label}</li>
+                ))}
+              </ul>
+            </section>
           )}
           {write.length > 0 && (
             <Fieldset.Root className="m-0 flex flex-col gap-1 border-0 p-0">

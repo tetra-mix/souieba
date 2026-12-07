@@ -39,7 +39,11 @@ const ago = (now: Date, days: number) => new Date(now.getTime() - days * DAY_MS)
 
 export function runRetention(db: DB, now: Date) {
   const n = now.toISOString();
-  const count = (r: unknown) => (r as { rowsWritten?: number; changes?: number })?.rowsWritten ?? 0;
+  // DO SQLite は rowsWritten、テストの node:sqlite は changes を返す
+  const count = (r: unknown) => {
+    const x = r as { rowsWritten?: number; changes?: number } | undefined;
+    return x?.rowsWritten ?? x?.changes ?? 0;
+  };
   return db.transaction(() => {
     const out: Record<string, number> = {};
     // 期限を過ぎた近況は本文を消す（配信からはすでに外れている）

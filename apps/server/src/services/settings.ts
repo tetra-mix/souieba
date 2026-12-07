@@ -8,7 +8,7 @@ import { and, desc, eq, gt, inArray } from "drizzle-orm";
 import { pendingActions, sharedContexts } from "../db/schema.ts";
 import { newId } from "../lib/crypto.ts";
 import { DAY_MS, isoAfter } from "../lib/time.ts";
-import { badRequest, conflict, gone, notFound } from "../errors.ts";
+import { ApiError, badRequest, conflict, gone, notFound } from "../errors.ts";
 import { audit } from "./audit.ts";
 import { listConnections, respondConnection } from "./connections.ts";
 import type { Ctx } from "./context.ts";
@@ -33,7 +33,8 @@ const MAX_PENDING = 20;
 
 export type PendingKind = "settings.save" | "connection.accept";
 
-type SettingsPayload = { scope: Scope; rules: ShareRules | null; baseRevision: number };
+/** projectRevision: 会話の設定を消して Project の設定に戻すとき、確認した時点の Project の revision */
+type SettingsPayload = { scope: Scope; rules: ShareRules | null; baseRevision: number; projectRevision?: number };
 type ConnectionPayload = { personId: string };
 
 /** 設定画面に出す、ある範囲の設定とその結果（実際に届く人・除外した人・共有できる内容） */
@@ -134,18 +135,22 @@ function createPending(ctx: Ctx, me: string, kind: PendingKind, payload: unknown
 
 /** 保存したらどう変わるか（範囲の確認・変更前後のルール・差分）。保存と、保存前の差分表示で同じものを使う */
 export function computeChange(ctx: Ctx, me: string, scope: Scope, rulesInput: unknown | null) {
-  requireScope(ctx, me, scope);
+  const { projectId } = requireScope(ctx, me, scope);
   if (rulesInput === null && scope.type !== "thread") throw badRequest("invalid_settings", "Project の設定は消せません。自動共有をオフにしてください");
   const before = currentRulesFor(ctx, me, scope).rules;
   let after: ShareRules;
+  let projectRevision: number | undefined;
   if (rulesInput === null) {
-    const { projectId } = requireScope(ctx, me, scope);
-    after = readSettings(ctx, { type: "project", id: projectId }).rules;
+    const project = readSettings(ctx, { type: "project", id: projectId });
+    after = project.rules;
+    projectRevision = project.revision;
   } else {
     after = parseRules(rulesInput);
   }
-  return { before, after, diff: describeDiff(ctx, diffSettings(ctx, me, before, after)) };
+  return { before, after, projectRevision, diff: describeDiff(ctx, diffSettings(ctx, me, before, after)) };
 }
+
+const revisionConflict = () => conflict("revision_conflict", "設定が他の画面で変更されました。最新の設定を読み込んでからやり直してください");
 
 export type SaveResult =
   | { applied: true; revision: number; diff: ReturnType<typeof describeDiff> }
@@ -156,13 +161,11 @@ export type SaveResult =
  * rules が null ならスレッドの設定を消して Project の設定に戻す
  */
 export function saveSettings(ctx: Ctx, me: string, scope: Scope, rulesInput: unknown | null, baseRevision: number, forcePending: boolean): SaveResult {
-  const { after, diff } = computeChange(ctx, me, scope, rulesInput);
-  const payload: SettingsPayload = { scope, rules: rulesInput === null ? null : after, baseRevision };
+  const { after, diff, projectRevision } = computeChange(ctx, me, scope, rulesInput);
+  const payload: SettingsPayload = { scope, rules: rulesInput === null ? null : after, baseRevision, projectRevision };
   if (diff.expands || forcePending) {
     // 確定するときに同じ revision であることを確かめる（確認した差分と、適用する差分を揃える）
-    if (readSettings(ctx, scope).revision !== baseRevision) {
-      throw conflict("revision_conflict", "設定が他の画面で変更されました。最新の設定を読み込んでからやり直してください");
-    }
+    if (readSettings(ctx, scope).revision !== baseRevision) throw revisionConflict();
     const summary = summarizeSettings(ctx, me, payload, diff);
     const pendingId = createPending(ctx, me, "settings.save", payload, summary);
     return { applied: false, pendingId, summary, diff };
@@ -173,8 +176,11 @@ export function saveSettings(ctx: Ctx, me: string, scope: Scope, rulesInput: unk
 function applySettings(ctx: Ctx, me: string, p: SettingsPayload, appliedPendingId?: string): number {
   let revision: number;
   if (p.rules === null) {
-    if (readSettings(ctx, p.scope).revision !== p.baseRevision) {
-      throw conflict("revision_conflict", "設定が他の画面で変更されました。最新の設定を読み込んでからやり直してください");
+    if (readSettings(ctx, p.scope).revision !== p.baseRevision) throw revisionConflict();
+    // 確認したあとに Project の設定が変わっていたら、確認した内容と引き継ぐ内容がずれる
+    if (p.projectRevision !== undefined) {
+      const { projectId } = requireScope(ctx, me, p.scope);
+      if (readSettings(ctx, { type: "project", id: projectId }).revision !== p.projectRevision) throw revisionConflict();
     }
     clearThreadSettings(ctx, me, p.scope.id);
     revision = 0;
@@ -254,8 +260,9 @@ export function decidePending(ctx: Ctx, me: string, pendingId: string, decision:
   try {
     return decide();
   } catch (e) {
-    // 適用できなかった（設定が変わった・相手がいなくなった）確認待ちは、もう確定できないので取り消しにする
-    if (decision === "apply") {
+    // 適用できなくなった（設定が変わった・相手がいなくなった・申し込みが消えた）確認待ちは、もう確定できないので取り消しにする。
+    // それ以外の失敗（一時的なもの）では残し、やり直せるようにする
+    if (decision === "apply" && e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 429) {
       ctx.db.update(pendingActions).set({ status: "cancelled", decidedAt: ctx.now.toISOString() }).where(eq(pendingActions.id, pendingId)).run();
     }
     throw e;

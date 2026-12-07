@@ -137,6 +137,21 @@ export function revokeAgentConnection(ctx: Ctx, accountId: string, personId: str
   audit(ctx, { actorId: personId, action: "agent_connection.revoke", target: connectionId });
 }
 
+/**
+ * アカウントの復旧時に、AI ホストに渡したトークン・未使用の認可コード・購読をすべて無効にする。
+ * 接続と紐づけは残すので、本人の AI ホストは Passkey でログインし直して同意すれば元どおり使える。
+ */
+export function endAgentSessions(ctx: Ctx, accountId: string) {
+  const now = ctx.now.toISOString();
+  const mine = ctx.db.select({ id: agentConnections.id }).from(agentConnections).where(eq(agentConnections.accountId, accountId));
+  const ids = mine.all().map((r) => r.id);
+  ctx.db.transaction(() => {
+    ctx.db.update(oauthTokens).set({ revokedAt: now }).where(and(inArray(oauthTokens.connectionId, mine), isNull(oauthTokens.revokedAt))).run();
+    ctx.db.delete(oauthCodes).where(eq(oauthCodes.accountId, accountId)).run();
+    for (const id of ids) stopSubscriptionsForConnection(ctx, id);
+  });
+}
+
 /** 本人のデータの書き出し（JSON） */
 export function exportAccount(ctx: Ctx, accountId: string, personId: string) {
   const person = ctx.db.select().from(persons).where(eq(persons.id, personId)).get();

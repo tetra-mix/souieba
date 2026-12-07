@@ -18,7 +18,7 @@ import { authFlows, emailChallenges, passkeys, webSessions } from "../db/schema.
 import { fromB64url, b64url, newId, newSecret, numericCode, sha256, timingSafeEqual } from "../lib/crypto.ts";
 import { DAY_MS, MINUTE_MS, isoAfter } from "../lib/time.ts";
 import { ApiError, badRequest, forbidden, notFound, tooManyRequests, unauthorized } from "../errors.ts";
-import { accountByEmail, activeAccount, countAccounts, createAccount, personOfAccount } from "../services/account.ts";
+import { accountByEmail, activeAccount, countAccounts, createAccount, endAgentSessions, personOfAccount } from "../services/account.ts";
 import { audit } from "../services/audit.ts";
 import type { Ctx } from "../services/context.ts";
 import { isInviteUsable, usableInviteId } from "../services/invites.ts";
@@ -283,6 +283,7 @@ export async function verifyRegistration(
     // 復旧は「Passkey を失くした（または盗まれた）」とき。ほかの Passkey とログイン中のセッションを無効にする
     ctx.db.delete(passkeys).where(and(eq(passkeys.accountId, accountId), ne(passkeys.id, info.credential.id))).run();
     ctx.db.delete(webSessions).where(eq(webSessions.accountId, accountId)).run();
+    endAgentSessions(ctx, accountId);
   }
   audit(ctx, { actorId: personId, action: `passkey.register`, target: accountId, reason: flow.purpose });
   return { accountId, personId, purpose: flow.purpose };
