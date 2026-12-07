@@ -15,6 +15,7 @@ import {
   groups,
   invites,
   oauthClients,
+  oauthCodes,
   oauthTokens,
   passkeys,
   pendingActions,
@@ -25,9 +26,11 @@ import {
   subscriptions,
   webSessions,
 } from "../db/schema.ts";
+import { MAX_BOUND_PARAMS, chunks } from "../db/index.ts";
 import { newId } from "../lib/crypto.ts";
-import { badRequest, notFound } from "../errors.ts";
+import { badRequest, gone, notFound } from "../errors.ts";
 import { audit } from "./audit.ts";
+import { consumeInvite } from "./invites.ts";
 import { listConnections } from "./connections.ts";
 import type { Ctx } from "./context.ts";
 import { stopSubscriptionsForConnection } from "./events.ts";
@@ -65,14 +68,15 @@ export function personOfAccount(ctx: Ctx, accountId: string) {
     .get();
 }
 
-export function createAccount(ctx: Ctx, email: string, rawName: string, accountId = newId("acc")) {
+export function createAccount(ctx: Ctx, email: string, rawName: string, accountId = newId("acc"), signupInviteId: string | null = null) {
   const displayName = validDisplayName(rawName);
   if (accountByEmail(ctx, email)) throw badRequest("already_registered", "このメールアドレスは登録済みです");
   if (countAccounts(ctx) >= ctx.config.maxAccounts) throw badRequest("registration_full", "Beta の登録が上限に達しました");
   const personId = newId("per");
   const now = ctx.now.toISOString();
   ctx.db.transaction(() => {
-    ctx.db.insert(accounts).values({ id: accountId, email, createdAt: now }).run();
+    if (signupInviteId && !consumeInvite(ctx, signupInviteId)) throw gone("invite_expired", "招待リンクが使えなくなりました。招待した人に新しいリンクを頼んでください");
+    ctx.db.insert(accounts).values({ id: accountId, email, signupInviteId, createdAt: now }).run();
     ctx.db.insert(persons).values({ id: personId, accountId, displayName, createdAt: now }).run();
   });
   audit(ctx, { actorId: personId, action: "account.create", target: accountId });
@@ -117,7 +121,18 @@ export function revokeAgentConnection(ctx: Ctx, accountId: string, personId: str
     ctx.db.update(agentConnections).set({ revokedAt: now }).where(eq(agentConnections.id, connectionId)).run();
     ctx.db.update(oauthTokens).set({ revokedAt: now }).where(and(eq(oauthTokens.connectionId, connectionId), isNull(oauthTokens.revokedAt))).run();
     stopSubscriptionsForConnection(ctx, connectionId);
-    ctx.db.update(bindings).set({ deletedAt: now }).where(and(eq(bindings.connectionId, connectionId), isNull(bindings.deletedAt))).run();
+    // 取り消す前に出した、まだ使っていない認可コードも使えなくする
+    ctx.db.delete(oauthCodes).where(and(eq(oauthCodes.accountId, accountId), eq(oauthCodes.clientId, c.clientId))).run();
+    const ids = ctx.db
+      .select({ id: bindings.id })
+      .from(bindings)
+      .where(and(eq(bindings.connectionId, connectionId), isNull(bindings.deletedAt)))
+      .all()
+      .map((r) => r.id);
+    for (const part of chunks(ids, MAX_BOUND_PARAMS - 10)) {
+      ctx.db.update(bindings).set({ deletedAt: now }).where(inArray(bindings.id, part)).run();
+      ctx.db.delete(shareSettings).where(and(eq(shareSettings.scopeType, "thread"), inArray(shareSettings.scopeId, part))).run();
+    }
   });
   audit(ctx, { actorId: personId, action: "agent_connection.revoke", target: connectionId });
 }

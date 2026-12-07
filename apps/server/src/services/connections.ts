@@ -112,6 +112,11 @@ export function respondConnection(ctx: Ctx, me: string, other: string, response:
   const existing = getConnection(ctx, me, other);
   if (response === "block") {
     requirePerson(ctx, other);
+    // 相手がすでにブロックしているときは何も変えない（ブロックし返して解除し、相手のブロックを外せないように）
+    if (existing?.status === "blocked") {
+      if (existing.blockedBy !== me) audit(ctx, { actorId: me, action: "connection.block", target: existing.id, reason: "already_blocked_by_other" });
+      return { status: "blocked" as const };
+    }
     const id = upsert(ctx, me, other, "blocked", { blockedBy: me });
     audit(ctx, { actorId: me, action: "connection.block", target: id });
     return { status: "blocked" as const };

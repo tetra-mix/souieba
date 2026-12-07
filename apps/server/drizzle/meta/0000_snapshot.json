@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "4d121158-f4dc-4528-a568-2f66ea1a14c9",
+  "id": "2e102f3e-2ac7-4bc6-8061-aa3f0a9d18d1",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "accounts": {
@@ -16,6 +16,13 @@
         },
         "email": {
           "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "signup_invite_id": {
+          "name": "signup_invite_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

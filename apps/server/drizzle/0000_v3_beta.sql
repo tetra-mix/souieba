@@ -1,6 +1,7 @@
 CREATE TABLE `accounts` (
 	`id` text PRIMARY KEY NOT NULL,
 	`email` text,
+	`signup_invite_id` text,
 	`created_at` text NOT NULL,
 	`deleted_at` text
 );

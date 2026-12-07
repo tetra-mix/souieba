@@ -247,6 +247,9 @@ export function enqueueContextAvailable(ctx: Ctx, recipientId: string, info: { h
 /** 送信待ちの Webhook を送る。次に起きるべき時刻を返す（なければ null） */
 export async function processOutbox(ctx: Ctx, fetcher: Fetcher, box: SecretBox, limit = 25): Promise<Date | null> {
   const now = ctx.now.toISOString();
+  // 送るたびに今の時刻を署名に入れる（まとめて送ると、後ろのほうの webhook-timestamp が古くなるため）
+  const started = Date.now();
+  const sendTime = () => new Date(ctx.now.getTime() + (Date.now() - started));
   const due = ctx.db
     .select()
     .from(eventOutbox)
@@ -266,7 +269,7 @@ export async function processOutbox(ctx: Ctx, fetcher: Fetcher, box: SecretBox, 
       const secret = await box.open(sub.secretEnc, sub.id);
       if (ev.payload.length > MAX_BODY) status = 413;
       else {
-        const res = await withTimeout(post(fetcher, sub.url, secret, sub.id, ev.id, ev.payload, ctx.now), SEND_TIMEOUT_MS);
+        const res = await withTimeout(post(fetcher, sub.url, secret, sub.id, ev.id, ev.payload, sendTime()), SEND_TIMEOUT_MS);
         status = res.status;
         await res.body?.cancel().catch(() => {});
       }

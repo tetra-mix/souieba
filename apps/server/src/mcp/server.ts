@@ -112,6 +112,7 @@ export async function handleMcpMessage(
   const id = msg.id;
   const isNotification = id === undefined;
   if (isNotification) return null;
+  if (id === null || (typeof id !== "string" && typeof id !== "number")) return { body: rpcError(null, -32600, "Invalid Request") };
 
   if (msg.method === "initialize") {
     const p = InitializeParams.safeParse(msg.params ?? {});

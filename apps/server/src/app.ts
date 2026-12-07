@@ -34,6 +34,7 @@ import {
   passkeysOf,
   readSession,
   registrationOptions,
+  requireRecentLogin,
   startEmail,
   verifyAuthentication,
   verifyEmail,
@@ -279,7 +280,8 @@ export function createApp(deps: AppDeps) {
     await json(c, z.strictObject({}));
     const s = await readSession(ctxOf(c), getCookie(c, sessionCookie));
     const flowToken = getCookie(c, flowCookie);
-    // 登録・復旧の途中（flow あり）なら flow を、なければログイン中のアカウントに追加する
+    // 登録・復旧の途中（flow あり）なら flow を、なければログイン中のアカウントに追加する（最近ログインしたときだけ）
+    if (!flowToken && s) requireRecentLogin(ctxOf(c), s);
     const r = await registrationOptions(ctxOf(c), flowToken ? { flowToken } : s ? { sessionAccountId: s.accountId } : {});
     setFlow(c, r.flowToken);
     return c.json({ ok: true, data: { options: r.options, purpose: r.purpose } });
@@ -298,6 +300,17 @@ export function createApp(deps: AppDeps) {
       sessionAccountId: s?.accountId,
     });
     await startSession(c, r.accountId);
+    if (r.purpose === "recover") {
+      // 本人が知らない復旧に気づけるよう、知らせる
+      const email = activeAccount(ctxOf(c), r.accountId)?.email;
+      if (email) {
+        await mailer({
+          to: email,
+          subject: "Souieba: Passkey を作り直しました",
+          text: `メールの確認コードで Souieba のアカウントを復旧し、新しい Passkey を作りました。これまでの Passkey とログインはすべて無効になりました。\n\n心当たりがなければ、すぐに ${config.publicUrl}/recover から復旧し直し、アカウントの画面で AI ホストの接続を確かめてください。`,
+        }).catch(() => undefined);
+      }
+    }
     return c.json({ ok: true, data: { purpose: r.purpose } });
   });
   app.post("/api/passkey/login/options", async (c) => {
@@ -343,6 +356,7 @@ export function createApp(deps: AppDeps) {
   });
   app.delete("/api/me/passkeys/:id", async (c) => {
     const s = await session(c);
+    requireRecentLogin(ctxOf(c), s);
     deletePasskey(ctxOf(c), s.accountId, s.personId, c.req.param("id"));
     return c.json({ ok: true, data: {} });
   });
@@ -360,9 +374,7 @@ export function createApp(deps: AppDeps) {
     const s = await session(c);
     await json(c, z.strictObject({ confirm: z.literal("DELETE") }));
     // 取り消せない操作なので、直前に Passkey でログインし直したときだけ
-    if (s.createdAt <= new Date(now().getTime() - RECENT_LOGIN_MS).toISOString()) {
-      throw new ApiError(403, "reauthentication_required", "安全のため、Passkey でもう一度ログインしてから削除してください");
-    }
+    requireRecentLogin(ctxOf(c), s);
     deleteAccount(ctxOf(c), s.accountId, s.personId);
     deleteCookie(c, sessionCookie, { path: "/", secure: !config.insecureDev });
     return c.json({ ok: true, data: {} });
@@ -370,7 +382,9 @@ export function createApp(deps: AppDeps) {
 
   app.post("/api/invites/preview", async (c) => {
     const b = await json(c, z.strictObject({ code: z.string().max(100) }));
-    return c.json({ ok: true, data: await previewInvite(ctxOf(c), b.code) });
+    // ログインしていれば、その人が登録に使った招待も見られる（登録で1回分を使っている）
+    const s = await readSession(ctxOf(c), getCookie(c, sessionCookie));
+    return c.json({ ok: true, data: await previewInvite(ctxOf(c), b.code, s?.personId) });
   });
   app.post("/api/invites/accept", async (c) => {
     const s = await session(c);

@@ -29,6 +29,7 @@ function readParams() {
 export function Authorize({ me }: { me: Me | null }) {
   const params = useMemo(readParams, []);
   const [check, setCheck] = useState<Check | null>(null);
+  const [errorRedirect, setErrorRedirect] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
@@ -38,7 +39,8 @@ export function Authorize({ me }: { me: Me | null }) {
     api<Check>("POST", "/api/oauth/check", { params }).then(
       (r) => {
         if ("redirect" in r) {
-          window.location.replace(r.redirect);
+          // 要求に誤りがあった。だれでもクライアントを登録できるので、自動では戻らず、本人が押したときだけ戻る
+          setErrorRedirect(r.redirect);
           return;
         }
         setCheck(r);
@@ -54,6 +56,24 @@ export function Authorize({ me }: { me: Me | null }) {
         <PageTitle>接続できません</PageTitle>
         <ErrorNotice error={loadError} />
         <p className="mt-4 text-[15px] text-muted">AI ホストの画面に戻り、接続をやり直してください。</p>
+      </>
+    );
+  }
+  if (errorRedirect) {
+    const u = new URL(errorRedirect);
+    return (
+      <>
+        <PageTitle>接続できません</PageTitle>
+        <Notice tone="warn">
+          <p>
+            AI ホストからの接続の要求に誤りがありました（{u.searchParams.get("error_description") ?? u.searchParams.get("error") ?? "不明なエラー"}）。
+          </p>
+        </Notice>
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          <Button variant="secondary" onClick={() => window.location.replace(errorRedirect)}>
+            {u.host || u.protocol} に戻る
+          </Button>
+        </div>
       </>
     );
   }
@@ -125,7 +145,14 @@ export function Authorize({ me }: { me: Me | null }) {
         >
           <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[15px]">
             <dt className="text-muted">AI ホスト</dt>
-            <dd className="m-0 font-semibold break-all">{check.client.name}</dd>
+            <dd className="m-0 break-all">
+              <span className="font-semibold">{check.client.name}</span>
+              <span className="block text-sm text-muted">
+                {check.client.id.startsWith("https://")
+                  ? `${new URL(check.client.id).host} が公開している情報です`
+                  : "名前はアプリの自己申告です。使っている AI ホストから開いたことを確かめてください"}
+              </span>
+            </dd>
             <dt className="text-muted">戻り先</dt>
             <dd className="m-0 font-mono text-sm break-all">{check.redirectHost}</dd>
           </dl>

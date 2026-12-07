@@ -2,8 +2,8 @@
  * 招待リンク。友だち（接続）とグループの2種類。
  * コードはハッシュだけを持ち、URL のフラグメント（#）に入れて渡す（サーバのアクセスログや Referer に残さない）。
  */
-import { and, eq, isNull, sql } from "drizzle-orm";
-import { invites } from "../db/schema.ts";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { accounts, invites } from "../db/schema.ts";
 import { newId, newSecret, sha256 } from "../lib/crypto.ts";
 import { DAY_MS, isoAfter } from "../lib/time.ts";
 import { badRequest, forbidden, gone, notFound } from "../errors.ts";
@@ -36,8 +36,10 @@ export async function createInvite(ctx: Ctx, me: string, opts: { kind: "connecti
   let projectIds: string[] = [];
   let maxUses = 1;
   if (opts.kind === "group") {
-    // 名簿を見られるのは参加者だけなので、招待できるのもグループの参加者に限る
-    if (!membership(ctx, opts.groupId, me)) throw notFound("グループ");
+    // 新しいメンバーは、グループ宛てに共有している全員の宛先に入る。だれを入れるかは管理者だけが決める
+    const m = membership(ctx, opts.groupId, me);
+    if (!m) throw notFound("グループ");
+    if (m.role !== "owner") throw forbidden("グループに招待できるのは管理者だけです");
     groupId = opts.groupId;
     projectIds = [...new Set(opts.groupProjectIds)];
     for (const pid of projectIds) if (activeGroupProject(ctx, pid)?.groupId !== groupId) throw notFound("グループのプロジェクト");
@@ -64,7 +66,19 @@ export async function createInvite(ctx: Ctx, me: string, opts: { kind: "connecti
   return { inviteId: id, url: inviteUrl(ctx, code), expiresAt, maxUses };
 }
 
-async function findUsable(ctx: Ctx, code: string) {
+/** 招待を1回分使う。取り消し・期限切れ・上限は、同じ文の中で確かめる（同時に使われても上限を超えない） */
+export function consumeInvite(ctx: Ctx, inviteId: string): boolean {
+  return (
+    ctx.db
+      .update(invites)
+      .set({ uses: sql`${invites.uses} + 1` })
+      .where(and(eq(invites.id, inviteId), isNull(invites.revokedAt), gt(invites.expiresAt, ctx.now.toISOString()), sql`${invites.uses} < ${invites.maxUses}`))
+      .returning({ id: invites.id })
+      .all().length > 0
+  );
+}
+
+async function findUsable(ctx: Ctx, code: string, opts: { signupBy?: string } = {}) {
   if (!/^inv_[A-Za-z0-9_-]{20,64}$/.test(code)) throw notFound("招待");
   const row = ctx.db
     .select()
@@ -72,15 +86,17 @@ async function findUsable(ctx: Ctx, code: string) {
     .where(eq(invites.codeHash, await sha256(code)))
     .get();
   if (!row) throw notFound("招待");
-  if (row.revokedAt || row.expiresAt <= ctx.now.toISOString() || row.uses >= row.maxUses) throw gone("invite_expired", "この招待は使えなくなりました。招待した人に新しいリンクを頼んでください");
+  // 登録に使った本人は、その招待を（上限に達していても）一度だけ受け入れられる
+  const usedUp = row.uses >= row.maxUses && !(opts.signupBy && signupInviteOf(ctx, opts.signupBy) === row.id);
+  if (row.revokedAt || row.expiresAt <= ctx.now.toISOString() || usedUp) throw gone("invite_expired", "この招待は使えなくなりました。招待した人に新しいリンクを頼んでください");
   const inviter = getPerson(ctx, row.inviterId);
   if (!inviter) throw gone("invite_expired", "この招待は使えなくなりました");
   return { row, inviter };
 }
 
 /** 招待を開いたときに見せる内容（ログイン前でも見られる。招待者・グループ名・参加するプロジェクト） */
-export async function previewInvite(ctx: Ctx, code: string) {
-  const { row, inviter } = await findUsable(ctx, code);
+export async function previewInvite(ctx: Ctx, code: string, viewer?: string) {
+  const { row, inviter } = await findUsable(ctx, code, { signupBy: viewer });
   const group = row.groupId ? activeGroup(ctx, row.groupId) : undefined;
   if (row.kind === "group" && !group) throw gone("invite_expired", "このグループはなくなりました");
   const projects = (JSON.parse(row.groupProjectIds) as string[]).flatMap((id) => {
@@ -98,26 +114,37 @@ export async function previewInvite(ctx: Ctx, code: string) {
 
 /** 招待を受け入れる（ログイン済みの本人が、内容を確かめて押したときだけ） */
 export async function acceptInvite(ctx: Ctx, me: string, code: string) {
-  const { row } = await findUsable(ctx, code);
+  const { row } = await findUsable(ctx, code, { signupBy: me });
   if (row.inviterId === me) throw badRequest("own_invite", "自分の招待は受け入れられません");
   return ctx.db.transaction(() => {
-    // 同時に受け入れられても上限を超えないよう、数え直してから増やす
-    const updated = ctx.db
-      .update(invites)
-      .set({ uses: sql`${invites.uses} + 1` })
-      .where(and(eq(invites.id, row.id), sql`${invites.uses} < ${invites.maxUses}`))
-      .returning({ id: invites.id })
-      .all();
-    if (updated.length === 0) throw gone("invite_expired", "この招待は使えなくなりました");
+    const person = getPerson(ctx, me)!;
+    if (signupInviteOf(ctx, me) === row.id) {
+      // 登録で1回分を使った招待。数え直さず、取り消し・期限だけを確かめ、印を消す（2回目は通常どおり数える）
+      const still = ctx.db
+        .select({ id: invites.id })
+        .from(invites)
+        .where(and(eq(invites.id, row.id), isNull(invites.revokedAt), gt(invites.expiresAt, ctx.now.toISOString())))
+        .get();
+      if (!still) throw gone("invite_expired", "この招待は使えなくなりました");
+      ctx.db.update(accounts).set({ signupInviteId: null }).where(eq(accounts.id, person.accountId)).run();
+    } else if (!consumeInvite(ctx, row.id)) {
+      throw gone("invite_expired", "この招待は使えなくなりました");
+    }
     if (row.kind === "connection") {
       connectByInvite(ctx, row.inviterId, me);
       return { kind: "connection" as const, personId: row.inviterId };
     }
-    if (!row.groupId || !membership(ctx, row.groupId, row.inviterId)) throw forbidden("この招待は使えなくなりました");
+    if (!row.groupId || membership(ctx, row.groupId, row.inviterId)?.role !== "owner") throw forbidden("この招待は使えなくなりました");
     joinGroup(ctx, me, row.groupId, JSON.parse(row.groupProjectIds) as string[]);
     audit(ctx, { actorId: me, action: "invite.accept", target: row.id });
     return { kind: "group" as const, groupId: row.groupId };
   });
+}
+
+function signupInviteOf(ctx: Ctx, personId: string): string | null {
+  const p = getPerson(ctx, personId);
+  if (!p) return null;
+  return ctx.db.select({ v: accounts.signupInviteId }).from(accounts).where(eq(accounts.id, p.accountId)).get()?.v ?? null;
 }
 
 export function revokeInvite(ctx: Ctx, me: string, inviteId: string) {

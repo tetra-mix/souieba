@@ -6,7 +6,7 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { Form } from "@base-ui/react/form";
 import { Fieldset } from "@base-ui/react/fieldset";
-import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Card, CheckboxField, ConfirmButton, ErrorNotice, Loading, Notice, SwitchField, TextField, formatDate } from "../ui/kit.tsx";
 import type { Classification, History, Preview, SaveResult, ScopeView, SettingsScope, ShareRules, Snapshot, Transport } from "./types.ts";
 
@@ -259,6 +259,7 @@ function ProjectCard({ project }: { project: Snapshot["projects"][number] }) {
 function ThreadItem({ thread }: { thread: Snapshot["threads"][number] }) {
   const { t, snap, refresh } = useSettings();
   const [custom, setCustom] = useState(!thread.settings.inheritedFromProject);
+  const [resetPending, setResetPending] = useState<string | null>(null);
   const { busy, error, run } = useAction();
   const project = snap.projects.find((p) => p.projectId === thread.projectId);
   return (
@@ -278,22 +279,34 @@ function ThreadItem({ thread }: { thread: Snapshot["threads"][number] }) {
         <div className="mt-3 flex flex-col gap-3">
           <ScopeEditor view={thread.settings} initialRules={thread.settings.inheritedFromProject ? project?.settings.rules : undefined} />
           {thread.settings.saved && (
-            <div>
-              <Button
-                variant="ghost"
-                busy={busy}
-                onClick={() =>
-                  run(() =>
-                    t.call("souieba_app_save_settings", {
-                      scope: { type: "thread", id: thread.bindingId },
-                      rules: null,
-                      baseRevision: thread.settings.revision,
-                    }),
-                  ).then(() => setCustom(false))
-                }
-              >
-                プロジェクトの設定に戻す
-              </Button>
+            <div className="flex flex-col gap-2">
+              <div>
+                <Button
+                  variant="ghost"
+                  busy={busy}
+                  onClick={() =>
+                    run(() =>
+                      t.call<SaveResult>("souieba_app_save_settings", {
+                        scope: { type: "thread", id: thread.bindingId },
+                        rules: null,
+                        baseRevision: thread.settings.revision,
+                      }),
+                    ).then((r) => {
+                      if (!r) return;
+                      // 戻すと共有が広がるときは確認待ちになる（上の「確認待ち」で確定する）
+                      if (r.applied) setCustom(false);
+                      else setResetPending(r.summary);
+                    })
+                  }
+                >
+                  プロジェクトの設定に戻す
+                </Button>
+              </div>
+              {resetPending && (
+                <Notice tone="warn" title="共有が広がるので、確認待ちにしました">
+                  <p>{resetPending}。画面の上の「確認待ち」で確定してください。</p>
+                </Notice>
+              )}
             </div>
           )}
         </div>
@@ -342,10 +355,13 @@ function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRules?: S
   const dirty = !sameRules(rules, view.rules) || (initialRules !== undefined && !view.saved);
   const scope: SettingsScope = view.scope;
 
-  // 保存後に読み直した設定を反映する
+  // 保存などで設定の revision が変わったら、読み直した設定を反映する。編集中（未保存）の内容は、ほかのカードの操作で消さない
+  const seenRevision = useRef(view.revision);
   useEffect(() => {
-    if (!initialRules) setRules(view.rules);
-  }, [view.rules, view.revision, initialRules]);
+    if (seenRevision.current === view.revision) return;
+    seenRevision.current = view.revision;
+    setRules(initialRules ?? view.rules);
+  }, [view.revision]);
 
   useEffect(() => {
     if (!dirty) {
@@ -517,7 +533,7 @@ function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRules?: S
             {preview?.expands ? "確認へ進む" : "保存"}
           </Button>
           {dirty && (
-            <Button type="button" variant="ghost" onClick={() => setRules(view.rules)}>
+            <Button type="button" variant="ghost" onClick={() => setRules(base)}>
               元に戻す
             </Button>
           )}
@@ -843,10 +859,12 @@ function GroupCard({ group }: { group: Snapshot["groups"][number] }) {
         </Fieldset.Root>
       )}
 
-      <details className="mt-5 rounded-lg border border-line px-4 py-2">
-        <summary className="min-h-11 cursor-pointer py-2 text-[15px] font-semibold">メンバーを招待</summary>
-        <InviteCard kind="group" groupId={group.groupId} groupProjectIds={group.projects.filter((p) => p.joined).map((p) => p.groupProjectId)} />
-      </details>
+      {owner && (
+        <details className="mt-5 rounded-lg border border-line px-4 py-2">
+          <summary className="min-h-11 cursor-pointer py-2 text-[15px] font-semibold">メンバーを招待</summary>
+          <InviteCard kind="group" groupId={group.groupId} groupProjectIds={group.projects.filter((p) => p.joined).map((p) => p.groupProjectId)} />
+        </details>
+      )}
 
       <div className="mt-5 border-t border-line pt-4">
         <ConfirmButton

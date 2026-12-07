@@ -100,9 +100,9 @@ describe("登録・招待", () => {
     expect((await b.api("GET", "/api/me")).body.data.displayName).toBe("あおい");
   });
 
-  it("メールで復旧し、新しい Passkey を登録できる", async () => {
+  it("メールで復旧し、新しい Passkey を登録すると、古い Passkey とセッションは無効になり、メールで知らせる", async () => {
     const h = harness();
-    await h.signup("a@example.com", "あおい");
+    const old = await h.signup("a@example.com", "あおい");
     const b = h.browser();
     const s = await b.api("POST", "/api/email/start", { email: "a@example.com", purpose: "recover" });
     await b.api("POST", "/api/email/verify", { challengeId: s.body.data.challengeId, code: h.lastCode("a@example.com") });
@@ -112,7 +112,18 @@ describe("登録・招待", () => {
     expect(o.body.data.purpose).toBe("recover");
     const r = await b.api("POST", "/api/passkey/register/verify", { response: await auth.register(o.body.data.options) });
     expect(r.status).toBe(200);
-    expect((await b.api("GET", "/api/me")).body.data.passkeys).toHaveLength(2);
+    expect((await b.api("GET", "/api/me")).body.data.passkeys).toHaveLength(1);
+    expect((await old.api("GET", "/api/me")).status).toBe(401);
+    expect(h.mail.at(-1)?.subject).toContain("Passkey を作り直しました");
+  });
+
+  it("Passkey の追加・削除は、ログインから時間が経っていると再ログインを求める", async () => {
+    const h = harness();
+    const a = await h.signup("a@example.com", "あおい");
+    h.clock.advance(11 * 60_000);
+    const o = await a.api("POST", "/api/passkey/register/options", {});
+    expect(o.status).toBe(403);
+    expect(o.body.error.code).toBe("reauthentication_required");
   });
 
   it("別のオリジンからの API 呼び出し（CSRF）は断る", async () => {
@@ -120,6 +131,19 @@ describe("登録・招待", () => {
     const a = await h.signup("a@example.com", "あおい");
     const r = await a.api("PATCH", "/api/me", { displayName: "x" }, { origin: "https://evil.example" });
     expect(r.status).toBe(403);
+  });
+});
+
+describe("招待の回数", () => {
+  it("1回分の招待で登録できるのは1人だけ。登録した本人は、その招待を受け入れられる", async () => {
+    const h = harness({ config: { registration: "invite", signupAllowlist: ["a@example.com"] } });
+    const a = await h.signup("a@example.com", "あおい");
+    const inv = await a.api("POST", "/api/app/call", { name: "souieba_app_invite", arguments: { action: "create", kind: "connection" } });
+    const code = new URL(inv.body.data.url).hash.slice(1);
+    const b = await h.signup("b@example.com", "ぶんた", code);
+    await expect(h.signup("c@example.com", "ちか", code)).rejects.toThrow();
+    const acc = await b.api("POST", "/api/invites/accept", { code });
+    expect(acc.status).toBe(200);
   });
 });
 
@@ -303,6 +327,22 @@ describe("共有と配信", () => {
     const got = await hostB.tool("souieba_context_get");
     await hostB.tool("souieba_context_ack", { deliveryId: got.data.deliveryId });
     expect((await hostB.tool("souieba_context_get")).data.context).toBeNull();
+    // 同じキーで違う内容は取り違えとして断る
+    const other = await hostA.tool("souieba_context_create", { bindingId, text: "別の近況です", classification: "progress", idempotencyKey: k });
+    expect(other.ok).toBe(false);
+    expect(other.error.code).toBe("idempotency_mismatch");
+  });
+
+  it("ブロックされた側がブロックし返して解除しても、相手のブロックは外れない", async () => {
+    const h = harness();
+    const { a, b } = await pair(h);
+    const call = (u: typeof a, name: string, args: unknown) => u.api("POST", "/api/app/call", { name, arguments: args });
+    await call(b, "souieba_app_connection", { personId: a.personId, response: "block" });
+    await call(a, "souieba_app_connection", { personId: b.personId, response: "block" });
+    const un = await call(a, "souieba_app_connection", { personId: b.personId, response: "unblock" });
+    expect(un.status).toBe(409);
+    const list = await call(b, "souieba_app_snapshot", {});
+    expect(list.body.data.connections.find((c: { personId: string }) => c.personId === a.personId)?.status).toBe("blocked");
   });
 
   it("命令文・秘密・URL を含む近況は外部データとして扱い、危険な書き込みを発火しない（受入 10）", async () => {

@@ -22,10 +22,10 @@ import {
 } from "../services/groups.ts";
 import { createInvite, listInvites, revokeInvite } from "../services/invites.ts";
 import { displayNames, getPerson } from "../services/persons.ts";
-import { type Scope as SettingsScope, diffSettings, currentRulesFor, effectiveSettings, resolveRecipients } from "../services/policy.ts";
-import { CLASSIFICATIONS, CLASSIFICATION_LABELS, ShareRulesSchema, normalizeRules } from "../services/policy-types.ts";
+import { type Scope as SettingsScope, effectiveSettings, resolveRecipients } from "../services/policy.ts";
+import { CLASSIFICATIONS, CLASSIFICATION_LABELS, ShareRulesSchema } from "../services/policy-types.ts";
 import { bindWork, createProject, deleteProject, findProjectByName, renameProject, requireProject, unbind } from "../services/projects.ts";
-import { contextHistory, decidePending, describeScope, proposeConnectionAccept, saveSettings, settingsSnapshot } from "../services/settings.ts";
+import { computeChange, contextHistory, decidePending, describeScope, proposeConnectionAccept, saveSettings, settingsSnapshot } from "../services/settings.ts";
 
 export const SETTINGS_RESOURCE_URI = "ui://souieba/settings.html";
 
@@ -320,21 +320,19 @@ export const TOOLS: ToolDef[] = [
     annotations: read,
     handler: (t, a: { scope: SettingsScope; rules: unknown }) => {
       const me = t.principal.personId;
-      const before = currentRulesFor(t, me, a.scope).rules;
-      const after = a.rules === null ? before : normalizeRules(ShareRulesSchema.parse(a.rules));
-      const d = diffSettings(t, me, before, after);
+      const { after, diff } = computeChange(t, me, a.scope, a.rules);
       const res = resolveRecipients(t, me, after);
-      const names = displayNames(t, [...res.recipients.keys(), ...res.excluded, ...d.addedRecipients, ...d.removedRecipients]);
+      const names = displayNames(t, [...res.recipients.keys(), ...res.excluded]);
       const n = (id: string) => ({ personId: id, displayName: names.get(id) ?? "（不明）" });
       return {
         data: {
-          expands: d.expands,
+          expands: diff.expands,
           recipients: after.enabled ? [...res.recipients.keys()].map(n) : [],
           excluded: [...res.excluded].map(n),
           unreachable: res.unreachable,
           contents: after.classifications.map((c) => CLASSIFICATION_LABELS[c]),
-          addedRecipients: d.addedRecipients.map(n),
-          removedRecipients: d.removedRecipients.map(n),
+          addedRecipients: diff.addedRecipients,
+          removedRecipients: diff.removedRecipients,
         },
       };
     },

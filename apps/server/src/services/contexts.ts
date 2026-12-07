@@ -9,7 +9,7 @@ import { deliveries, sharedContexts } from "../db/schema.ts";
 import { chunks, MAX_BOUND_PARAMS } from "../db/index.ts";
 import { newId, newSecret } from "../lib/crypto.ts";
 import { DAY_MS, HOUR_MS, MINUTE_MS, isoAfter } from "../lib/time.ts";
-import { badRequest, gone, notFound, tooManyRequests } from "../errors.ts";
+import { badRequest, conflict, gone, notFound, tooManyRequests } from "../errors.ts";
 import { audit } from "./audit.ts";
 import type { Ctx, Principal } from "./context.ts";
 import { enqueueContextAvailable } from "./events.ts";
@@ -51,6 +51,16 @@ export function createContext(ctx: Ctx, p: Principal, input: CreateInput) {
     .where(and(eq(sharedContexts.ownerId, me), eq(sharedContexts.idempotencyKey, input.idempotencyKey)))
     .get();
   if (existing) {
+    // 同じキーで違う内容を送ったときは、取り違えを知らせる（黙って古い結果を返さない）
+    const same =
+      existing.bindingId === input.bindingId &&
+      existing.classification === input.classification &&
+      existing.sensitivity === (input.sensitivity ?? "normal") &&
+      (existing.body === null || (() => {
+        const c = checkContextText(input.text);
+        return c.ok && c.text === existing.body;
+      })());
+    if (!same) throw conflict("idempotency_mismatch", "この idempotencyKey は別の近況に使われています。新しい近況には新しいキーを使ってください");
     // 再試行。同じ結果を返し、重複して配信しない
     const n = ctx.db.select({ id: deliveries.id }).from(deliveries).where(eq(deliveries.contextId, existing.id)).all().length;
     return { contextId: existing.id, deliveredTo: n, duplicate: true, status: existing.status, reason: null as string | null };

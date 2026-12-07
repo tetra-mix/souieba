@@ -148,6 +148,37 @@ const CimdSchema = z.object({
   token_endpoint_auth_method: z.string().optional(),
 });
 
+const CIMD_MAX_BYTES = 10_000;
+
+/** 本文を上限まで読む。超えたら読むのをやめて null（大きな応答でメモリを使い切らないように） */
+async function readLimited(res: Response, max: number): Promise<string | null> {
+  const declared = Number(res.headers.get("content-length") ?? "0");
+  if (declared > max) {
+    await res.body?.cancel();
+    return null;
+  }
+  const reader = res.body!.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const buf = new Uint8Array(size);
+  let off = 0;
+  for (const c of chunks) {
+    buf.set(c, off);
+    off += c.byteLength;
+  }
+  return new TextDecoder().decode(buf);
+}
+
 function isCimdId(clientId: string): boolean {
   try {
     const u = new URL(clientId);
@@ -166,9 +197,9 @@ export async function getClient(ctx: Ctx, clientId: string, fetcher: typeof fetc
   let doc: z.infer<typeof CimdSchema>;
   try {
     const res = await fetcher(clientId, { redirect: "error", headers: { accept: "application/json" }, signal: AbortSignal.timeout(5000) });
-    if (!res.ok) return null;
-    const text = await res.text();
-    if (text.length > 10_000) return null;
+    if (!res.ok || !res.body) return null;
+    const text = await readLimited(res, CIMD_MAX_BYTES);
+    if (text === null) return null;
     const parsed = CimdSchema.safeParse(JSON.parse(text));
     if (!parsed.success) return null;
     doc = parsed.data;
@@ -368,6 +399,12 @@ function upsertConnection(ctx: Ctx, accountId: string, clientId: string, scope: 
     .where(and(eq(agentConnections.accountId, accountId), eq(agentConnections.clientId, clientId)))
     .get();
   if (existing) {
+    // 同意し直したら、前の同意で出したトークンは使えなくする（権限を狭めて同意し直したとき、古いトークンに広い権限が残らないように）
+    ctx.db
+      .update(oauthTokens)
+      .set({ revokedAt: now })
+      .where(and(eq(oauthTokens.connectionId, existing.id), isNull(oauthTokens.revokedAt)))
+      .run();
     ctx.db.update(agentConnections).set({ scope, revokedAt: null, lastUsedAt: now }).where(eq(agentConnections.id, existing.id)).run();
     return existing.id;
   }
@@ -409,7 +446,10 @@ export async function authenticateBearer(ctx: Ctx, header: string | undefined): 
   if (!conn.lastUsedAt || conn.lastUsedAt < new Date(ctx.now.getTime() - MINUTE_MS).toISOString()) {
     ctx.db.update(agentConnections).set({ lastUsedAt: ctx.now.toISOString() }).where(eq(agentConnections.id, conn.id)).run();
   }
-  return { accountId: conn.accountId, personId: person.id, connectionId: conn.id, scopes: new Set(row.scope.split(" ")), via: "mcp" };
+  // トークンの scope と、接続に今許可されている scope の両方にあるものだけ
+  const allowed = new Set(conn.scope.split(" "));
+  const scopes = new Set(row.scope.split(" ").filter((x) => allowed.has(x)));
+  return { accountId: conn.accountId, personId: person.id, connectionId: conn.id, scopes, via: "mcp" };
 }
 
 export function wwwAuthenticate(ctx: Ctx, extra?: { error: string; scope?: string }): string {

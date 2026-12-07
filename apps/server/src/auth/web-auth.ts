@@ -13,7 +13,7 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, ne, sql } from "drizzle-orm";
 import { authFlows, emailChallenges, passkeys, webSessions } from "../db/schema.ts";
 import { fromB64url, b64url, newId, newSecret, numericCode, sha256, timingSafeEqual } from "../lib/crypto.ts";
 import { DAY_MS, MINUTE_MS, isoAfter } from "../lib/time.ts";
@@ -257,7 +257,8 @@ export async function verifyRegistration(
     const name = checkName(input.displayName ?? "");
     if (!name.ok) throw badRequest("invalid_display_name", "表示名を確かめてください");
     // WebAuthn の userID に使った ID でアカウントを作る
-    personId = createAccount(ctx, flow.email, name.text, flow.accountId).personId;
+    // 招待が要るときは、登録で招待を1回分使う（招待を受け入れずに登録だけを繰り返せないように）
+    personId = createAccount(ctx, flow.email, name.text, flow.accountId, flow.inviteId && inviteRequired(ctx, flow.email) ? flow.inviteId : null).personId;
   } else {
     const account = activeAccount(ctx, accountId);
     const person = account ? personOfAccount(ctx, accountId) : undefined;
@@ -278,6 +279,11 @@ export async function verifyRegistration(
       createdAt: ctx.now.toISOString(),
     })
     .run();
+  if (flow.purpose === "recover") {
+    // 復旧は「Passkey を失くした（または盗まれた）」とき。ほかの Passkey とログイン中のセッションを無効にする
+    ctx.db.delete(passkeys).where(and(eq(passkeys.accountId, accountId), ne(passkeys.id, info.credential.id))).run();
+    ctx.db.delete(webSessions).where(eq(webSessions.accountId, accountId)).run();
+  }
   audit(ctx, { actorId: personId, action: `passkey.register`, target: accountId, reason: flow.purpose });
   return { accountId, personId, purpose: flow.purpose };
 }
@@ -318,6 +324,13 @@ export async function verifyAuthentication(ctx: Ctx, input: { flowToken?: string
     .run();
   audit(ctx, { actorId: person.id, action: "session.login", target: account.id });
   return { accountId: account.id, personId: person.id };
+}
+
+/** Passkey の追加・削除、アカウントの削除の前に、最近 Passkey でログインしたかを確かめる */
+export function requireRecentLogin(ctx: Ctx, session: { createdAt: string }) {
+  if (session.createdAt <= new Date(ctx.now.getTime() - RECENT_LOGIN_MS).toISOString()) {
+    throw new ApiError(403, "reauthentication_required", "安全のため、Passkey でもう一度ログインしてからやり直してください（ログインから10分以内だけ行えます）");
+  }
 }
 
 export function deletePasskey(ctx: Ctx, accountId: string, personId: string, passkeyId: string) {

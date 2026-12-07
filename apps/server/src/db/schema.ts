@@ -12,6 +12,8 @@ export const accounts = sqliteTable("accounts", {
   id: text().primaryKey(),
   /** 小文字に揃えたメールアドレス。削除後は null（匿名化） */
   email: text().unique(),
+  /** 招待制で登録に使った招待。登録で1回分を使い、その招待の受け入れでは数えない（1回だけ） */
+  signupInviteId: text("signup_invite_id"),
   createdAt: text("created_at").notNull(),
   deletedAt: text("deleted_at"),
 });
