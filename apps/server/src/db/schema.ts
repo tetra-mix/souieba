@@ -341,7 +341,7 @@ export const deliveries = sqliteTable(
   (t) => [index("deliveries_recipient").on(t.recipientId, t.status, t.createdAt, t.id), index("deliveries_context").on(t.contextId)],
 );
 
-/** 確認が要る操作（共有範囲の拡大・接続の承認など）。本人が設定画面か Web で確定するまで適用しない */
+/** 確認が要る操作（共有範囲の拡大・接続の承認など）。本人が Web（Passkey でログイン）で確定するまで適用しない */
 export const pendingActions = sqliteTable(
   "pending_actions",
   {

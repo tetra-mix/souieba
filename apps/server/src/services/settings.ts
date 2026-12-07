@@ -1,7 +1,7 @@
 /**
  * 設定画面（MCP Apps と Web）とエージェントからの設定変更。
  * 共有範囲を広げる変更と接続の承認は、scope だけでは実行できない。確認待ち（pending_actions）を作り、
- * 本人が設定画面（MCP Apps）か Web（Passkey でログイン）で差分を見て確定したときだけ適用する。
+ * 本人が Web（Passkey でログイン）で差分を見て確定したときだけ適用する（AI ホストの中の設定画面からは確定できない）。
  * 停止・宛先の解除など狭める変更はすぐ適用する。
  */
 import { and, desc, eq, gt, inArray } from "drizzle-orm";
@@ -113,7 +113,7 @@ function createPending(ctx: Ctx, me: string, kind: PendingKind, payload: unknown
     .from(pendingActions)
     .where(and(eq(pendingActions.personId, me), eq(pendingActions.status, "pending"), gt(pendingActions.expiresAt, ctx.now.toISOString())))
     .all();
-  if (open.length >= MAX_PENDING) throw badRequest("limit_reached", "確認待ちが多すぎます。設定画面で確定するか取り消してください");
+  if (open.length >= MAX_PENDING) throw badRequest("limit_reached", "確認待ちが多すぎます。Souieba の「共有の設定」で確定するか取り消してください");
   const id = newId("pnd");
   ctx.db
     .insert(pendingActions)
@@ -223,7 +223,7 @@ export function listPending(ctx: Ctx, me: string) {
     .filter((p) => p.expiresAt > ctx.now.toISOString());
 }
 
-/** 確認待ちを確定・取り消す。本人が設定画面か Web で操作したときだけ呼ぶ */
+/** 確認待ちを確定・取り消す。確定は Passkey でログインした Web からだけ（呼び出し側で確かめる） */
 export function decidePending(ctx: Ctx, me: string, pendingId: string, decision: "apply" | "cancel") {
   const row = ctx.db
     .select()

@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 import type { Scope } from "../auth/oauth.ts";
-import { forbidden, insufficientScope } from "../errors.ts";
+import { ApiError, forbidden, insufficientScope } from "../errors.ts";
 import { listAgentConnections } from "../services/account.ts";
 import { listConnections, requestConnection, respondConnection } from "../services/connections.ts";
 import type { Ctx, Principal } from "../services/context.ts";
@@ -234,7 +234,7 @@ export const TOOLS: ToolDef[] = [
     name: "souieba_connection_respond",
     title: "接続の申し込みに応える",
     description:
-      "接続の申し込みを承認・拒否したり、相手をブロック・ブロック解除・接続解除したりします。承認は共有範囲を広げる操作なので、確認待ちになり、主人が設定画面で確定するまで適用されません。",
+      "接続の申し込みを承認・拒否したり、相手をブロック・ブロック解除・接続解除したりします。承認は共有範囲を広げる操作なので、確認待ちになり、主人がブラウザで Souieba にログインして確定するまで適用されません。",
     input: z.strictObject({ personId: id("per"), response: z.enum(["accept", "reject", "block", "unblock", "remove"]) }),
     scope: "connections:write",
     visibility: ["model"],
@@ -243,7 +243,7 @@ export const TOOLS: ToolDef[] = [
       const me = t.principal.personId;
       if (a.response === "accept") {
         const p = proposeConnectionAccept(t, me, a.personId);
-        return { data: { status: "confirmation_required", ...p }, text: `確認待ちにしました。主人に設定画面（または ${settingsLink(t)}）で確定してもらってください。` };
+        return { data: { status: "confirmation_required", ...p }, text: `確認待ちにしました。主人に ${settingsLink(t)} を開いて確定してもらってください（Passkey でのログインが要ります）。` };
       }
       return { data: respondConnection(t, me, a.personId, a.response) };
     },
@@ -267,7 +267,7 @@ export const TOOLS: ToolDef[] = [
     name: "souieba_policy_propose",
     title: "共有設定の変更を提案",
     description:
-      "共有設定の変更案を作ります。エージェントからの変更はすぐには適用されず、主人が設定画面（または Web）で差分を確認して確定したときだけ適用されます。rules を null にすると、会話の設定を消してプロジェクトの設定に戻す提案になります。",
+      "共有設定の変更案を作ります。エージェントからの変更はすぐには適用されず、主人がブラウザで Souieba にログインし、差分を確認して確定したときだけ適用されます。rules を null にすると、会話の設定を消してプロジェクトの設定に戻す提案になります。",
     input: z.strictObject({ scope: settingsScope, rules: ShareRulesSchema.nullable(), baseRevision: z.number().int().min(0) }),
     scope: "policy:write",
     visibility: ["model"],
@@ -276,7 +276,7 @@ export const TOOLS: ToolDef[] = [
       const r = saveSettings(t, t.principal.personId, a.scope, a.rules, a.baseRevision, true);
       return {
         data: { status: "confirmation_required", ...r },
-        text: `変更案を確認待ちにしました。主人に設定画面（または ${settingsLink(t)}）で確定してもらってください。`,
+        text: `変更案を確認待ちにしました。主人に ${settingsLink(t)} を開いて確定してもらってください（Passkey でのログインが要ります）。`,
       };
     },
   },
@@ -357,7 +357,13 @@ export const TOOLS: ToolDef[] = [
     scope: "policy:write",
     visibility: ["app"],
     annotations: write(),
-    handler: (t, a: { pendingId: string; decision: "apply" | "cancel" }) => ({ data: decidePending(t, t.principal.personId, a.pendingId, a.decision) }),
+    handler: (t, a: { pendingId: string; decision: "apply" | "cancel" }) => {
+      // 確定は Passkey でログインした Web からだけ。AI ホストの中の画面からの呼び出しは、人が押したかをサーバが確かめられないため
+      if (a.decision === "apply" && t.principal.via !== "web") {
+        throw new ApiError(403, "confirm_on_web", `共有を広げる変更は、ブラウザで Souieba にログインして確定してください: ${settingsLink(t)}`);
+      }
+      return { data: decidePending(t, t.principal.personId, a.pendingId, a.decision) };
+    },
   },
   {
     name: "souieba_app_project",
@@ -460,7 +466,10 @@ export const TOOLS: ToolDef[] = [
     annotations: write(),
     handler: (t, a: { personId: string; response: "request" | "accept" | "reject" | "block" | "unblock" | "remove" }) => {
       const me = t.principal.personId;
-      return { data: a.response === "request" ? requestConnection(t, me, a.personId) : respondConnection(t, me, a.personId, a.response) };
+      if (a.response === "request") return { data: requestConnection(t, me, a.personId) };
+      // 承認は共有を広げる操作。Web 以外からは確認待ちにする
+      if (a.response === "accept" && t.principal.via !== "web") return { data: { pending: proposeConnectionAccept(t, me, a.personId) } };
+      return { data: respondConnection(t, me, a.personId, a.response) };
     },
   },
   {

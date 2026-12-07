@@ -119,7 +119,10 @@ function PendingList() {
       <h2 id="pending-h" className="m-0 text-lg font-bold">
         確認待ち（{snap.pending.length}）
       </h2>
-      <p className="mt-1 mb-3 text-[15px] text-muted">AI が提案した、共有を広げる変更や友だちの承認です。確定するまで反映されません。</p>
+      <p className="mt-1 mb-3 text-[15px] text-muted">
+        共有を広げる変更や友だちの承認です。確定するまで反映されません。
+        {t.kind === "mcp-app" && "確定は、ブラウザで Souieba に Passkey でログインして行います。"}
+      </p>
       <ErrorNotice error={error} />
       <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
         {snap.pending.map((p) => (
@@ -129,9 +132,13 @@ function PendingList() {
               <p className="m-0 text-sm text-muted">期限 {formatDate(p.expiresAt)}</p>
             </div>
             <div className="flex gap-2">
-              <Button disabled={busy} onClick={() => run(() => t.call("souieba_app_decide", { pendingId: p.pendingId, decision: "apply" }))}>
-                確定
-              </Button>
+              {t.kind === "web" ? (
+                <Button disabled={busy} onClick={() => run(() => t.call("souieba_app_decide", { pendingId: p.pendingId, decision: "apply" }))}>
+                  確定
+                </Button>
+              ) : (
+                <Button onClick={() => t.openLink(snap.webUrl)}>ブラウザで確定</Button>
+              )}
               <Button variant="secondary" disabled={busy} onClick={() => run(() => t.call("souieba_app_decide", { pendingId: p.pendingId, decision: "cancel" }))}>
                 取り消す
               </Button>
@@ -504,19 +511,23 @@ function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRules?: S
         <Notice tone="warn" title="共有を広げる変更です。内容を確かめて確定してください">
           <p>{pending.summary}</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button
-              busy={busy}
-              onClick={() =>
-                run(() => t.call("souieba_app_decide", { pendingId: pending.pendingId, decision: "apply" })).then((r) => {
-                  if (r) {
-                    setPending(null);
-                    setSaved(true);
-                  }
-                })
-              }
-            >
-              確定する
-            </Button>
+            {t.kind === "web" ? (
+              <Button
+                busy={busy}
+                onClick={() =>
+                  run(() => t.call("souieba_app_decide", { pendingId: pending.pendingId, decision: "apply" })).then((r) => {
+                    if (r) {
+                      setPending(null);
+                      setSaved(true);
+                    }
+                  })
+                }
+              >
+                確定する
+              </Button>
+            ) : (
+              <Button onClick={() => t.openLink(snap.webUrl)}>ブラウザで確定する</Button>
+            )}
             <Button
               variant="secondary"
               disabled={busy}

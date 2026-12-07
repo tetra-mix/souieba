@@ -382,6 +382,23 @@ describe("共有と配信", () => {
     expect((await hostB.tool("souieba_context_get")).data.context).toContain("確定したあと");
   });
 
+  it("AI ホストの中の設定画面（MCP Apps）からは、共有を広げる変更を確定できない", async () => {
+    const h = harness();
+    const { a, b, hostA } = await pair(h);
+    const t = await hostA.tool("souieba_project_bind", { projectName: "研究", createIfMissing: true, workKey: "w1" });
+    const proposal = await hostA.tool("souieba_policy_propose", {
+      scope: { type: "project", id: t.data.projectId },
+      rules: { enabled: true, targets: { groups: [], groupProjects: [], persons: [b.personId] }, excludes: [], classifications: ["progress"], allowSensitive: false },
+      baseRevision: 0,
+    });
+    const pendingId = proposal.data.pendingId;
+    const viaHost = await hostA.tool("souieba_app_decide", { pendingId, decision: "apply" });
+    expect(viaHost.ok).toBe(false);
+    expect(viaHost.error.code).toBe("confirm_on_web");
+    const viaWeb = await a.api("POST", "/api/app/call", { name: "souieba_app_decide", arguments: { pendingId, decision: "apply" } });
+    expect(viaWeb.status).toBe(200);
+  });
+
   it("接続の承認をエージェントに頼むと確認待ちになる", async () => {
     const h = harness();
     const a = await h.signup("a@example.com", "あおい");
