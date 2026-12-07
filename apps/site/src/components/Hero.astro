@@ -1,6 +1,6 @@
 ---
-// Starlight の Hero を置き換える。中央の見出しと操作、その下に端末の会話の例を置く
-import Terminal from "./Terminal.astro";
+// Starlight の Hero を置き換える。中央の見出しと操作、その下に AI との会話の例を置く
+import Conversation from "./Conversation.astro";
 
 // Starlight の PAGE_TITLE_ID（目次の「概要」リンクの飛び先）。公開 API ではないので値を写す
 const PAGE_TITLE_ID = "_top";
@@ -25,7 +25,7 @@ const { title = data.title, tagline, actions = [] } = data.hero || {};
     }
   </div>
 
-  <Terminal />
+  <Conversation />
 </div>
 
 <style>
