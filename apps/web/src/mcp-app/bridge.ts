@@ -2,6 +2,7 @@
  * MCP Apps（io.modelcontextprotocol/ui）の View 側。ホストとは親ウィンドウとの postMessage の JSON-RPC で話す。
  * ツールの呼び出しはホストが Souieba の MCP サーバへ中継する（この iframe はサーバに直接つながらない）。
  */
+import { ApiError } from "../lib/api.ts";
 import type { Transport } from "../settings/types.ts";
 
 const PROTOCOL_VERSION = "2026-01-26";
@@ -90,12 +91,12 @@ export class HostBridge {
     return {
       kind: "mcp-app",
       call: async <T,>(name: string, args: Record<string, unknown> = {}) => {
-        const r = await this.request<{ structuredContent?: { ok: boolean; data?: T; error?: { message: string } }; isError?: boolean }>("tools/call", {
+        const r = await this.request<{ structuredContent?: { ok: boolean; data?: T; error?: { code?: string; message: string } }; isError?: boolean }>("tools/call", {
           name,
           arguments: args,
         });
         const env = r.structuredContent;
-        if (!env?.ok) throw new Error(env?.error?.message ?? "操作に失敗しました");
+        if (!env?.ok) throw new ApiError(0, env?.error?.code ?? "error", env?.error?.message ?? "操作に失敗しました");
         return env.data as T;
       },
       openLink: (url) => {

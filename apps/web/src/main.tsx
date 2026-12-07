@@ -54,7 +54,7 @@ function App() {
           navigate("/login", true);
         }
       },
-      () => undefined,
+      (e) => live && setError(e),
     );
     return () => {
       live = false;

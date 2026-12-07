@@ -4,7 +4,7 @@
 
 - React 19 + Tailwind CSS v4 + Base UI（ヘッドレス）。Vite でビルドし、Workers Static Assets で配る。React はブラウザで動き、認証・認可・保存はすべてサーバの `/api/*` で行う。
 - 画面: `/`・`/signup`・`/recover`・`/login`・`/invite`（コードは `#` の後ろ）・`/oauth/authorize`（同意）・`/account`・`/settings`。
-- 共有の設定（`src/settings/SettingsApp.tsx`）は Web と MCP Apps で同じ部品を使い、サーバとのやりとりだけを切り替える（Web は `/api/app/call`、MCP Apps はホスト経由の `tools/call`）。
+- 共有の設定（`src/settings/`、入口は `SettingsApp.tsx`。タブごとに `ProjectsPanel`・`FriendsPanel`・`GroupsPanel`・`HistoryPanel`、編集は `ScopeEditor`）は Web と MCP Apps で同じ部品を使い、サーバとのやりとりだけを切り替える（Web は `/api/app/call`、MCP Apps はホスト経由の `tools/call`）。共有を広げる操作（確認待ちの確定・ブロック解除・グループのプロジェクトへの参加・方針の緩和）のボタンは、MCP Apps ではブラウザの Souieba を開く（`WebOnlyButton`）。
 - MCP Apps 用は `vite-plugin-singlefile` で JS・CSS を埋め込んだ1つの HTML にする（`dist/mcp-app/settings.html`）。
 
 ## デザイン

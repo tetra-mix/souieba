@@ -127,7 +127,10 @@ export function EmailFlow({ purpose, registration }: { purpose: "signup" | "reco
               inputMode="email"
               required
               value={email}
-              onChange={(e) => setEmail(e.currentTarget.value)}
+              onChange={(e) => {
+                setEmail(e.currentTarget.value);
+                setFieldError(null);
+              }}
               error={fieldError}
               description={purpose === "signup" ? "確認コードを送ります。ほかの人には見えません。" : "登録したアドレスなら、確認コードが届きます。"}
             />
@@ -194,6 +197,7 @@ export function EmailFlow({ purpose, registration }: { purpose: "signup" | "reco
                 onClick={() => {
                   setCode("");
                   setError(null);
+                  setFieldError(null);
                   setStep("email");
                 }}
               >
