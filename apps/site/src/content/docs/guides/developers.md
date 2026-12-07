@@ -37,7 +37,7 @@ description: Remote MCP のツール、OAuth、MCP Events の仕様。
 | ツール | 説明 |
 |---|---|
 | `souieba_project_bind` | 会話をプロジェクトに紐づけ、`bindingId` を返す。`workKey` に会話を識別する値を渡す |
-| `souieba_context_create` | 近況（1〜2文、400字まで）を送る。宛先はサーバが共有設定から決める。`idempotencyKey` で再送を1つにまとめる |
+| `souieba_context_create` | 近況（1〜2文、280字まで）を送る。宛先はサーバが共有設定から決める。`idempotencyKey` で再送を1つにまとめる |
 | `souieba_context_get` | 届いた近況のうち、まだ伝えていない先頭の1件を返し、5分間ほかのホストに渡さない |
 | `souieba_context_ack` | 受け取った近況を主人に伝えたあとに呼び、伝達済みにする（同じ近況はもう返らない） |
 | `souieba_context_revoke` | 送った近況を撤回する |

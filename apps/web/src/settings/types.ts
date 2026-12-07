@@ -69,7 +69,7 @@ export type SaveResult =
   | { applied: false; pendingId: string; summary: string; diff: { addedRecipients: PersonRef[]; addedContents: string[] } };
 
 export type History = {
-  contexts: { contextId: string; text: string; classification: Classification; sensitivity: string; status: string; createdAt: string; expiresAt: string }[];
+  contexts: { contextId: string; text: string | null; classification: Classification; sensitivity: string; status: string; createdAt: string; expiresAt: string }[];
   agentConnections: { connectionId: string; clientName: string; scopes: string[]; createdAt: string; lastUsedAt: string | null }[];
 };
 

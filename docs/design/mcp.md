@@ -1,0 +1,38 @@
+# Remote MCP・MCP Apps・MCP Events
+
+## トランスポート
+
+- `POST /mcp` だけ（GET・DELETE は 405）。1回の POST に JSON-RPC のメッセージ1つ。応答は JSON（SSE は使わない）。
+- 対応する版は `2025-11-25`・`2025-06-18`・`2025-03-26`。
+- サーバは状態を持たない。`initialize` で `Mcp-Session-Id` に署名付きの値（`mcs1.<payload>.<hmac>`、中身はホストが MCP Apps に対応するか・接続 ID・版）を返し、以後の要求でそれを確かめる。
+
+## ツール
+
+モデル向けのツールと、設定画面（MCP Apps）専用の `souieba_app_*` に分かれる。一覧と scope は紹介サイトの「開発者向け」にある。
+
+- 入力は zod の strict なスキーマで検証し、JSON Schema にして `tools/list` で返す。
+- 結果は `structuredContent` に `{ ok, data, requestId }`、失敗は `{ ok: false, error: { code, message, retryable, requestId } }` と `isError: true`。
+- `souieba_app_*` は `_meta.ui.visibility` が `["app"]`。ホストが `initialize` で MCP Apps（`io.modelcontextprotocol/ui`）に対応すると言ったセッションにだけ一覧に出し、呼び出しも受け付ける。Web 画面（`/api/app/call`）からは、Passkey でログインした本人として app のツールだけを呼べる。
+
+## MCP Apps（設定画面）
+
+- リソース `ui://souieba/settings.html`（`text/html;profile=mcp-app`）。`souieba_settings_open` の `_meta.ui.resourceUri` で示す。
+- 中身は `apps/web` の React の画面を1ファイルにまとめた HTML（`dist/mcp-app/settings.html`）。DO が Static Assets から読んで返す。
+- 画面はホストと postMessage の JSON-RPC で話す: `ui/initialize` → `ui/notifications/initialized` → `tools/call`（ホストが Souieba に中継）、`ui/open-link`、`ui/notifications/size-changed`。
+
+## MCP Events
+
+- `events/list`・`events/subscribe`・`events/unsubscribe`。イベントは `friend.context.available`、配送は Webhook。
+- 購読時にコールバックへ確認の要求を送り、`challenge` を返したときだけ有効にする。コールバックは公開ホストの HTTPS だけ（手元の開発では localhost も可）。
+- 署名は Standard Webhooks（`webhook-id`・`webhook-timestamp`・`webhook-signature: v1,<base64 HMAC-SHA256>`）。秘密は `whsec_` で、サーバでは暗号化して保存する（署名に使うのでハッシュにできない）。
+- ペイロードは最小限（イベント ID・時刻・受け手・期限）で、本文・表示名・送り手を含まない。
+- 送信は event_outbox に積み、DO のアラームで送る。失敗は間隔を空けて最大5回。410 は購読を止め、413 はそのイベントを捨てる。
+
+## なぜこうしたか
+
+- 状態を持たないトランスポートにしたのは、Worker と DO の再起動・複数リージョンでもセッションが壊れないようにするため。
+- Push を最適化にとどめるのは、ホストの Events 対応がまちまちで、Webhook は届かないことがあるため。
+
+## 関連するコード
+
+`apps/server/src/mcp/server.ts`・`tools.ts`、`apps/server/src/services/events.ts`、`apps/web/src/mcp-app/`

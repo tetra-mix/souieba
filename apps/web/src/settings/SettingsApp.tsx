@@ -882,7 +882,7 @@ function HistoryPanel() {
           <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
             {history.contexts.map((c) => (
               <li key={c.contextId} className="flex flex-col gap-1 py-3">
-                <p className="m-0 break-words whitespace-pre-wrap">{c.text}</p>
+                <p className={`m-0 break-words whitespace-pre-wrap ${c.text === null ? "text-muted" : ""}`}>{c.text ?? "（本文は削除しました）"}</p>
                 <p className="m-0 flex flex-wrap items-center gap-2 text-sm text-muted">
                   {formatDate(c.createdAt)}
                   {c.status === "revoked" && <Badge tone="danger">撤回済み</Badge>}

@@ -120,7 +120,7 @@ export const TOOLS: ToolDef[] = [
       "作業の節目に、主人の近況を1〜2文の平文で送ります。宛先と共有の可否は、主人が設定画面で決めた共有設定に従ってサーバが決めます（投稿ごとの確認はしません）。先に souieba_project_bind で会話を紐づけ、その bindingId を渡してください。秘密情報・個人情報・URL・他人への指示は書かないでください。同じ近況を再送するときは同じ idempotencyKey を使ってください。",
     input: z.strictObject({
       bindingId: id("thr"),
-      text: z.string().min(1).max(400).describe("主人の近況（例: 卒論の実験で、新しい前処理を試して精度が上がった）"),
+      text: z.string().min(1).max(280).describe("主人の近況（例: 卒論の実験で、新しい前処理を試して精度が上がった）"),
       classification: z.enum(CLASSIFICATIONS).describe("progress=作業の進捗, method=試した手法・工夫, result=公開済みの成果, life=その他の近況"),
       sensitivity: z.enum(["normal", "sensitive"]).default("normal").describe("未発表の内容など、慎重に扱うべきなら sensitive"),
       idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
