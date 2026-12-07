@@ -1,0 +1,62 @@
+@import "tailwindcss";
+
+/*
+ * Souieba のデザイントークン（design-system/MASTER.md）。
+ * UI UX Pro Max の「Accessible & Ethical + Minimalism & Swiss Style」と、信頼を重視する配色（navy + trust blue）による。
+ * 色はすべて意味の名前で使い、コンポーネントに生の値を書かない。
+ */
+@theme {
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --color-bg: light-dark(#f8fafc, #020617);
+  --color-surface: light-dark(#ffffff, #0b1220);
+  --color-fg: light-dark(#020617, #f8fafc);
+  --color-muted: light-dark(#475569, #a3b1c6);
+  --color-subtle: light-dark(#e8ecf1, #1a2333);
+  --color-line: light-dark(#e2e8f0, #263042);
+  --color-primary: light-dark(#0f172a, #f8fafc);
+  --color-on-primary: light-dark(#ffffff, #020617);
+  --color-accent: light-dark(#0369a1, #7dd3fc);
+  --color-danger: light-dark(#b91c1c, #fca5a5);
+  --color-danger-bg: light-dark(#fef2f2, #2a1215);
+  --color-ok: light-dark(#15803d, #86efac);
+  --color-ok-bg: light-dark(#f0fdf4, #0f2417);
+  --color-warn-bg: light-dark(#fffbeb, #2a2110);
+  --color-warn: light-dark(#92400e, #fcd34d);
+  --color-ring: light-dark(#0369a1, #7dd3fc);
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    background: var(--color-bg);
+    color: var(--color-fg);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.7;
+  }
+
+  /* キーボード操作のフォーカスは必ず見えるように（3px のリング） */
+  :focus-visible {
+    outline: 3px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

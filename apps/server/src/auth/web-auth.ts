@@ -59,7 +59,7 @@ export async function startEmail(ctx: Ctx, mailer: Mailer, input: { email: strin
 
   if (input.purpose === "signup") {
     if (ctx.config.registration === "closed") throw forbidden("現在、新規登録を受け付けていません");
-    if (ctx.config.registration === "invite") {
+    if (inviteRequired(ctx, email)) {
       if (!input.inviteCode) throw forbidden("Beta の登録は招待リンクからだけ行えます");
       await usableInviteId(ctx, input.inviteCode);
     }
@@ -102,6 +102,11 @@ export async function startEmail(ctx: Ctx, mailer: Mailer, input: { email: strin
   return { challengeId: id, expiresAt: isoAfter(ctx.now, CODE_TTL_MS) };
 }
 
+/** 招待制のとき、招待が要るか。SOUIEBA_SIGNUP_ALLOWLIST のアドレス（最初の運営者など）は要らない */
+function inviteRequired(ctx: Ctx, email: string): boolean {
+  return ctx.config.registration === "invite" && !ctx.config.signupAllowlist.includes(email);
+}
+
 /** 確認コードを確かめ、Passkey の登録へ進む状態（flow）を作る。flow の ID を Cookie に入れる */
 export async function verifyEmail(ctx: Ctx, input: { challengeId: string; code: string; inviteCode?: string }) {
   const row = ctx.db.select().from(emailChallenges).where(eq(emailChallenges.id, input.challengeId)).get();
@@ -120,7 +125,7 @@ export async function verifyEmail(ctx: Ctx, input: { challengeId: string; code: 
   if (row.purpose === "signup") {
     let inviteId: string | null = null;
     if (input.inviteCode) inviteId = await usableInviteId(ctx, input.inviteCode).catch(() => null);
-    if (ctx.config.registration === "invite" && !inviteId) throw forbidden("招待リンクが使えなくなりました。招待した人に新しいリンクを頼んでください");
+    if (inviteRequired(ctx, row.email) && !inviteId) throw forbidden("招待リンクが使えなくなりました。招待した人に新しいリンクを頼んでください");
     return createFlow(ctx, { kind: "register", purpose: "signup", email: row.email, accountId: newId("acc"), inviteId });
   }
   const account = accountByEmail(ctx, row.email);
@@ -246,7 +251,7 @@ export async function verifyRegistration(
   if (flow.purpose === "signup") {
     if (!flow.email) throw unauthorized();
     if (ctx.config.registration === "closed") throw forbidden("現在、新規登録を受け付けていません");
-    if (ctx.config.registration === "invite" && (!flow.inviteId || !isInviteUsable(ctx, flow.inviteId))) {
+    if (inviteRequired(ctx, flow.email) && (!flow.inviteId || !isInviteUsable(ctx, flow.inviteId))) {
       throw forbidden("招待リンクが使えなくなりました。招待した人に新しいリンクを頼んでください");
     }
     const name = checkName(input.displayName ?? "");

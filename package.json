@@ -7,10 +7,12 @@
     "node": ">=24"
   },
   "scripts": {
-    "typecheck": "tsc -b && tsc -p apps/server/tsconfig.worker.json",
+    "typecheck": "tsc -b && tsc -p apps/server/tsconfig.worker.json && tsc -p apps/web/tsconfig.json",
     "test": "vitest run",
+    "build:web": "pnpm --filter @souieba/web build",
     "dev": "pnpm --filter @souieba/server dev",
-    "deploy": "pnpm --filter @souieba/server deploy",
+    "dev:web": "pnpm --filter @souieba/web dev",
+    "deploy": "pnpm build:web && pnpm --filter @souieba/server deploy",
     "check:version": "node scripts/check-version.mjs"
   },
   "devDependencies": {

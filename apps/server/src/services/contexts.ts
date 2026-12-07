@@ -164,7 +164,8 @@ export function getNextContext(ctx: Ctx, p: Principal) {
             or(isNull(deliveries.reservedUntil), lte(deliveries.reservedUntil, now), eq(deliveries.reservedBy, connectionId)),
           ),
         )
-        .orderBy(asc(deliveries.createdAt), asc(deliveries.id))
+        // 同じ時刻なら挿入順（rowid）。ID はランダムなので並びに使わない
+        .orderBy(asc(deliveries.createdAt), sql`${deliveries}.rowid`)
         .limit(20)
         .all();
       if (candidates.length === 0) return null;

@@ -28,7 +28,7 @@ export type WorkerEnv = {
  * v3 のデータを置く Durable Object の名前。v2 の Relay は "default" に置いていた（v3 からは読まない）。
  * 将来インスタンスを分けるときは、ここで名前を引き分ける
  */
-export const INSTANCE_NAME = "v3";
+const INSTANCE_NAME = "v3";
 
 const SETTINGS_HTML_PATH = "/mcp-app/settings.html";
 

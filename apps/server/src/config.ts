@@ -9,6 +9,8 @@ const EnvSchema = z.object({
   SOUIEBA_SECRET_KEY: z.string().min(1),
   /** 新規登録。open は誰でも、invite は招待リンクからだけ、closed は止める */
   SOUIEBA_REGISTRATION: z.enum(["open", "invite", "closed"]).default("invite"),
+  /** 招待なしで登録できるメールアドレス（カンマ区切り）。招待制で最初の利用者（運営者）が登録するため */
+  SOUIEBA_SIGNUP_ALLOWLIST: z.string().default(""),
   SOUIEBA_MAX_ACCOUNTS: z.coerce.number().int().min(1).default(1000),
   /** メールの送り方。resend は Resend の API、log は送らずにログへ出す（手元の開発用。公開 URL が localhost のときだけ） */
   SOUIEBA_MAIL: z.enum(["resend", "log"]).default("resend"),
@@ -25,6 +27,8 @@ export type Config = {
   logLevel: "debug" | "info" | "warn" | "error";
   secretKey: Uint8Array;
   registration: "open" | "invite" | "closed";
+  /** 招待なしで登録できるメールアドレス（小文字） */
+  signupAllowlist: string[];
   maxAccounts: number;
   mail: { kind: "resend"; from: string; apiKey: string } | { kind: "log" };
   /** http://localhost で動かしている（Cookie の Secure・__Host- を外す） */
@@ -71,6 +75,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     logLevel: e.SOUIEBA_LOG_LEVEL,
     secretKey,
     registration: e.SOUIEBA_REGISTRATION,
+    signupAllowlist: e.SOUIEBA_SIGNUP_ALLOWLIST.split(",")
+      .map((x) => x.trim().toLowerCase())
+      .filter(Boolean),
     maxAccounts: e.SOUIEBA_MAX_ACCOUNTS,
     mail,
     insecureDev: url.protocol === "http:",

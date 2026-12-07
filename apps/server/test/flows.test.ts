@@ -39,15 +39,14 @@ const key = () => `idem_${String(++seq).padStart(8, "0")}`;
 
 describe("登録・招待", () => {
   it("招待リンクからメール確認と Passkey 登録を済ませ、元の招待に戻って承認できる（受入 1）", async () => {
-    const h = harness({ config: { registration: "invite" } });
-    // 招待制では、最初の人は招待なしで登録できない
+    const h = harness({ config: { registration: "invite", signupAllowlist: ["a@example.com"] } });
+    // 招待制では、許可リストにない人は招待なしで登録できない
     const b0 = h.browser();
-    const denied = await b0.api("POST", "/api/email/start", { email: "a@example.com", purpose: "signup" });
+    const denied = await b0.api("POST", "/api/email/start", { email: "x@example.com", purpose: "signup" });
     expect(denied.status).toBe(403);
 
-    h.config.registration = "open";
+    // 許可リストのアドレス（最初の運営者）は招待なしで登録できる
     const a = await h.signup("a@example.com", "あおい");
-    h.config.registration = "invite";
     const inv = await a.api("POST", "/api/app/call", { name: "souieba_app_invite", arguments: { action: "create", kind: "connection" } });
     const url = new URL(inv.body.data.url);
     expect(url.pathname).toBe("/invite");
