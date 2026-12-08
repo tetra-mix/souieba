@@ -172,7 +172,18 @@ const CimdSchema = z.object({
   client_name: z.string().max(200).optional(),
   redirect_uris: z.array(z.string().max(2000)).min(1).max(MAX_REDIRECT_URIS),
   token_endpoint_auth_method: z.string().optional(),
+  token_endpoint_auth_methods_supported: z.array(z.string()).optional(),
 });
+
+/**
+ * 公開クライアント（token_endpoint_auth_method: none）として使えるか。
+ * ChatGPT のように、既定は private_key_jwt でも、対応する方式に none を挙げている文書は受け入れる
+ * （このサーバのメタデータは none だけを挙げるので、クライアントは none を選ぶ）。
+ */
+function cimdAllowsNone(doc: z.infer<typeof CimdSchema>): boolean {
+  if (!doc.token_endpoint_auth_method || doc.token_endpoint_auth_method === "none") return true;
+  return doc.token_endpoint_auth_methods_supported?.includes("none") ?? false;
+}
 
 const CIMD_MAX_BYTES = 10_000;
 
@@ -234,7 +245,7 @@ export async function getClient(ctx: Ctx, clientId: string, fetcher: typeof fetc
     return null;
   }
   if (doc.client_id !== clientId || !doc.redirect_uris.every(validRedirectUri)) return null;
-  if (doc.token_endpoint_auth_method && doc.token_endpoint_auth_method !== "none") return null;
+  if (!cimdAllowsNone(doc)) return null;
   const name = clientName(doc.client_name, new URL(clientId).hostname);
   const now = ctx.now.toISOString();
   ctx.db
