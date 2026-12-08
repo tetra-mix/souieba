@@ -61,8 +61,13 @@ jobs:
           version=$(node -p 'require("./apps/server/package.json").version')
           retry=(--retry 5 --retry-delay 5 --retry-all-errors)
 
-          # /healthz が今の版を返す（古い Worker が残っていないか）
-          got=$(curl --fail --silent --show-error "${retry[@]}" "$url/healthz" | node -pe 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')
+          # /healthz が今の版を返す。デプロイ直後は、しばらく古い Worker が応答することがあるので、最大 90 秒待つ
+          got=""
+          for _ in $(seq 1 18); do
+            got=$(curl --fail --silent --show-error "${retry[@]}" "$url/healthz" | node -pe 'JSON.parse(require("fs").readFileSync(0, "utf8")).version ?? ""')
+            [ "$got" = "$version" ] && break
+            sleep 5
+          done
           if [ "$got" != "$version" ]; then
             echo "::error::/healthz の版が $got です（期待は $version）"
             exit 1
