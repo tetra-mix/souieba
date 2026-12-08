@@ -25,7 +25,7 @@ async function shareToB(h: H, a: Awaited<ReturnType<typeof pair>>["a"], hostA: A
   const bind = await hostA.tool("souieba_project_bind", { projectName: "個人開発", createIfMissing: true, label: "作業" });
   expect(bind.ok).toBe(true);
   const { projectId, bindingId } = bind.data;
-  const rules = { enabled: true, targets: { groups: [], groupProjects: [], persons: [bId] }, excludes: [], classifications: ["progress"], allowSensitive: false };
+  const rules = { enabled: true, targets: { groups: [], persons: [bId] }, excludes: [], classifications: ["progress"], allowSensitive: false };
   const save = await a.api("POST", "/api/app/call", { name: "souieba_app_save_settings", arguments: { scope: { type: "project", id: projectId }, rules, baseRevision: 0 } });
   // 広げる変更も、すぐ適用される
   expect(save.body.data.applied).toBe(true);
@@ -383,7 +383,7 @@ describe("共有と配信", () => {
     const off = await hostA.tool("souieba_context_create", { bindingId: bind.data.bindingId, text: "テストを書いた", classification: "progress", idempotencyKey: key() });
     expect(off.data.reason).toBe("auto_share_off");
     // 未接続の相手を宛先にしても届かない
-    const rules = { enabled: true, targets: { groups: [], groupProjects: [], persons: [b.personId] }, excludes: [], classifications: ["progress"], allowSensitive: false };
+    const rules = { enabled: true, targets: { groups: [], persons: [b.personId] }, excludes: [], classifications: ["progress"], allowSensitive: false };
     const save = await a.api("POST", "/api/app/call", { name: "souieba_app_save_settings", arguments: { scope: { type: "project", id: bind.data.projectId }, rules, baseRevision: 0 } });
     await a.api("POST", "/api/app/call", { name: "souieba_app_decide", arguments: { pendingId: save.body.data.pendingId, decision: "apply" } });
     const none = await hostA.tool("souieba_context_create", { bindingId: bind.data.bindingId, text: "テストを書いた", classification: "progress", idempotencyKey: key() });
@@ -477,7 +477,7 @@ describe("共有と配信", () => {
     const h = harness();
     const { b, hostA, hostB } = await pair(h);
     const bind = await hostA.tool("souieba_project_bind", { projectName: "個人開発", createIfMissing: true });
-    const rules = { enabled: true, targets: { groups: [], groupProjects: [], persons: [b.personId] }, excludes: [], classifications: ["progress"], allowSensitive: false };
+    const rules = { enabled: true, targets: { groups: [], persons: [b.personId] }, excludes: [], classifications: ["progress"], allowSensitive: false };
     const p = await hostA.tool("souieba_policy_set", { scope: { type: "project", id: bind.data.projectId }, rules, baseRevision: 0 });
     expect(p.data.applied).toBe(true);
     await hostA.tool("souieba_context_create", { bindingId: bind.data.bindingId, text: "設定したあとの近況", classification: "progress", idempotencyKey: key() });
@@ -523,11 +523,7 @@ describe("共有と配信", () => {
     const c = await h.signup("ちか");
     const g = await a.api("POST", "/api/app/call", { name: "souieba_app_group", arguments: { action: "create", name: "研究室" } });
     const groupId = g.body.data.groupId;
-    const gp = await a.api("POST", "/api/app/call", { name: "souieba_app_group", arguments: { action: "create_project", groupId, name: "研究進捗" } });
-    const inv = await a.api("POST", "/api/app/call", {
-      name: "souieba_app_invite",
-      arguments: { action: "create", kind: "group", groupId, groupProjectIds: [gp.body.data.groupProjectId], maxUses: 5 },
-    });
+    const inv = await a.api("POST", "/api/app/call", { name: "souieba_app_invite", arguments: { action: "create", kind: "group", groupId, maxUses: 5 } });
     const code = new URL(inv.body.data.url).hash.slice(1);
     await b.api("POST", "/api/invites/accept", { code });
     await c.api("POST", "/api/invites/accept", { code });
@@ -539,7 +535,7 @@ describe("共有と配信", () => {
     const t1 = await hostA.tool("souieba_project_bind", { projectName: "研究", createIfMissing: true, workKey: "conv-1" });
     const t2 = await hostA.tool("souieba_project_bind", { projectName: "研究", workKey: "conv-2" });
     const projectId = t1.data.projectId;
-    const rules = { enabled: true, targets: { groups: [groupId], groupProjects: [gp.body.data.groupProjectId], persons: [b.personId] }, excludes: [], classifications: ["progress", "result"], allowSensitive: false };
+    const rules = { enabled: true, targets: { groups: [groupId], persons: [b.personId] }, excludes: [], classifications: ["progress", "result"], allowSensitive: false };
     const s = await a.api("POST", "/api/app/call", { name: "souieba_app_save_settings", arguments: { scope: { type: "project", id: projectId }, rules, baseRevision: 0 } });
     expect(s.body.data.applied).toBe(true);
     // conv-1 だけ C を除く
@@ -551,7 +547,7 @@ describe("共有と配信", () => {
 
     const send = (bindingId: string, text: string, classification = "progress") =>
       hostA.tool("souieba_context_create", { bindingId, text, classification, idempotencyKey: key() });
-    // 重複は1つにまとめる（B は個人・グループ・グループのプロジェクトの3経路）
+    // 重複は1つにまとめる（B は個人・グループの2経路）
     expect((await send(t1.data.bindingId, "会話1の進捗です")).data.deliveredTo).toBe(1);
     expect((await send(t2.data.bindingId, "会話2の進捗です")).data.deliveredTo).toBe(2);
     // result はグループの方針で禁止。C はグループ経由だけ、B も個人の宛先だがグループでしかつながっていないので届かない
@@ -566,7 +562,7 @@ describe("共有と配信", () => {
     const a = await h.signup("あおい");
     const p = await a.api("POST", "/api/app/call", { name: "souieba_app_project", arguments: { action: "create", name: "個人開発" } });
     const scope = { type: "project", id: p.body.data.projectId };
-    const rules = { enabled: false, targets: { groups: [], groupProjects: [], persons: [] }, excludes: [], classifications: ["progress"], allowSensitive: false };
+    const rules = { enabled: false, targets: { groups: [], persons: [] }, excludes: [], classifications: ["progress"], allowSensitive: false };
     expect((await a.api("POST", "/api/app/call", { name: "souieba_app_save_settings", arguments: { scope, rules, baseRevision: 0 } })).status).toBe(200);
     const stale = await a.api("POST", "/api/app/call", { name: "souieba_app_save_settings", arguments: { scope, rules, baseRevision: 0 } });
     expect(stale.status).toBe(409);
@@ -634,12 +630,10 @@ describe("フレンドとグループ（Discord 型）", () => {
     expect((await hostA.tool("souieba_friend_request", { handle: "bunta" })).data.status).toBe("pending");
   });
 
-  it("グループを作り、チャンネルを足し、フレンドを直接招待すると、相手は全チャンネルに入る。ミュートしたチャンネルには届かない", async () => {
+  it("グループを作り、フレンドを直接招待すると参加でき、グループに流した近況が届く。ミュートすると届かない", async () => {
     const h = harness();
     const { a, hostA, hostB } = await pair(h);
     const g = (await hostA.tool("souieba_group_manage", { action: "create", name: "研究室" })).data;
-    const ch1 = (await hostA.tool("souieba_group_manage", { action: "create_channel", groupId: g.groupId, name: "研究進捗" })).data.channelId;
-    const ch2 = (await hostA.tool("souieba_group_manage", { action: "create_channel", groupId: g.groupId, name: "雑談" })).data.channelId;
     const bHandle = (await hostB.tool("souieba_profile_get")).data.handle;
     expect((await hostA.tool("souieba_group_invite", { groupId: g.groupId, friend: bHandle })).ok).toBe(true);
     const invites = (await hostB.tool("souieba_connections_list")).data.groupInvites;
@@ -647,23 +641,23 @@ describe("フレンドとグループ（Discord 型）", () => {
     expect(invites[0].group.name).toBe("研究室");
     expect((await hostB.tool("souieba_group_invite_respond", { inviteId: invites[0].inviteId, accept: true })).data.joined).toBe(true);
     const mine = (await hostB.tool("souieba_connections_list")).data.groups[0];
-    expect(mine.channels.map((c: any) => [c.name, c.muted])).toEqual([
-      ["研究進捗", false],
-      ["雑談", false],
-    ]);
-    // 雑談をミュートし、A が雑談に流しても B には届かない。研究進捗には届く
-    await hostB.tool("souieba_group_manage", { action: "mute", channelId: ch2 });
-    const t1 = await hostA.tool("souieba_project_bind", { workKey: "w-1", shareTo: { channels: [ch2] } });
-    expect(t1.data.projectName).toBe("研究室 #雑談");
-    await hostA.tool("souieba_context_create", { bindingId: t1.data.bindingId, text: "雑談の近況です", classification: "progress", idempotencyKey: key() });
-    expect((await hostB.tool("souieba_context_get")).data.context).toBeNull();
-    const t2 = await hostA.tool("souieba_project_bind", { workKey: "w-2", shareTo: { channels: [ch1] } });
-    await hostA.tool("souieba_context_create", { bindingId: t2.data.bindingId, text: "研究進捗の近況です", classification: "progress", idempotencyKey: key() });
-    expect((await hostB.tool("souieba_context_get")).data.context).toContain("研究進捗の近況");
+    expect(mine).toMatchObject({ name: "研究室", role: "member", muted: false });
+    expect(mine).not.toHaveProperty("channels");
+    // グループ名から紐づけ先のプロジェクトを作って流す
+    const t = await hostA.tool("souieba_project_bind", { workKey: "w-1", shareTo: { groups: [g.groupId] } });
+    expect(t.data.projectName).toBe("研究室");
+    await hostA.tool("souieba_context_create", { bindingId: t.data.bindingId, text: "研究室への近況です", classification: "progress", idempotencyKey: key() });
+    expect((await hostB.tool("souieba_context_get")).data.context).toContain("研究室への近況");
+    // ミュートすると、メンバーのまま届かなくなる
+    await hostB.tool("souieba_group_manage", { action: "mute", groupId: g.groupId });
+    await hostA.tool("souieba_context_create", { bindingId: t.data.bindingId, text: "ミュート後の近況です", classification: "progress", idempotencyKey: key() });
+    const got = await hostB.tool("souieba_context_get");
+    expect(got.data.context ?? "").not.toContain("ミュート後");
+    expect((await hostB.tool("souieba_connections_list")).data.groups[0].muted).toBe(true);
     expect(a.personId).toBeTruthy();
   });
 
-  it("管理者はチャンネルと招待とメンバーを管理でき、オーナーはロールを変えて譲れる", async () => {
+  it("管理者は招待とメンバーと名前を管理でき、オーナーはロールを変えて譲れる", async () => {
     const h = harness();
     const { a, b, hostA, hostB } = await pair(h);
     const c = await h.signup("ちか");
@@ -671,10 +665,10 @@ describe("フレンドとグループ（Discord 型）", () => {
     const g = (await hostA.tool("souieba_group_manage", { action: "create", name: "サークル" })).data;
     const link = (await hostA.tool("souieba_group_invite", { groupId: g.groupId })).data.url as string;
     for (const u of [b, c]) await u.api("POST", "/api/invites/accept", { code: new URL(link).hash.slice(1) });
-    // メンバーはチャンネルを作れない
-    expect((await hostB.tool("souieba_group_manage", { action: "create_channel", groupId: g.groupId, name: "告知" })).ok).toBe(false);
+    // メンバーは名前を変えられない
+    expect((await hostB.tool("souieba_group_manage", { action: "rename", groupId: g.groupId, name: "サークル2" })).ok).toBe(false);
     expect((await hostA.tool("souieba_group_manage", { action: "set_role", groupId: g.groupId, person: b.personId, role: "admin" })).ok).toBe(true);
-    expect((await hostB.tool("souieba_group_manage", { action: "create_channel", groupId: g.groupId, name: "告知" })).ok).toBe(true);
+    expect((await hostB.tool("souieba_group_manage", { action: "rename", groupId: g.groupId, name: "サークル2" })).ok).toBe(true);
     // 管理者はメンバーを外せるが、オーナーは外せない
     expect((await hostB.tool("souieba_group_manage", { action: "remove_member", groupId: g.groupId, person: a.personId })).ok).toBe(false);
     expect((await hostB.tool("souieba_group_manage", { action: "remove_member", groupId: g.groupId, person: c.personId })).ok).toBe(true);
@@ -685,20 +679,19 @@ describe("フレンドとグループ（Discord 型）", () => {
     expect(roles).toEqual(expect.arrayContaining([["あおい", "admin"], ["ぶんた", "owner"]]));
   });
 
-  it("グループを抜けて招待で戻ると、すべてのチャンネルに入り直す", async () => {
+  it("グループを抜けて招待で戻ると、ミュートは外れる", async () => {
     const h = harness();
     const a = await h.signup("あおい");
     const b = await h.signup("ぶんた");
     const call = (u: typeof a, name: string, args: unknown) => u.api("POST", "/api/app/call", { name, arguments: args });
     const groupId = (await call(a, "souieba_app_group", { action: "create", name: "研究室" })).body.data.groupId;
-    const channelId = (await call(a, "souieba_app_group", { action: "create_channel", groupId, name: "実験" })).body.data.channelId;
     const link = async () => new URL((await call(a, "souieba_app_invite", { action: "create", kind: "group", groupId })).body.data.url).hash.slice(1);
     await b.api("POST", "/api/invites/accept", { code: await link() });
-    await call(b, "souieba_app_group", { action: "mute", channelId });
-    expect((await call(b, "souieba_app_snapshot", {})).body.data.groups[0].channels[0].muted).toBe(true);
+    await call(b, "souieba_app_group", { action: "mute", groupId });
+    expect((await call(b, "souieba_app_snapshot", {})).body.data.groups[0].muted).toBe(true);
     await call(b, "souieba_app_group", { action: "leave", groupId });
     await b.api("POST", "/api/invites/accept", { code: await link() });
-    expect((await call(b, "souieba_app_snapshot", {})).body.data.groups[0].channels[0].muted).toBe(false);
+    expect((await call(b, "souieba_app_snapshot", {})).body.data.groups[0].muted).toBe(false);
   });
 });
 

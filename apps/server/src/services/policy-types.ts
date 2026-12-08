@@ -18,7 +18,8 @@ export const ShareRulesSchema = z.strictObject({
   enabled: z.boolean(),
   targets: z.strictObject({
     groups: z.array(id).max(50),
-    groupProjects: z.array(id).max(50),
+    /** 使わない（チャンネルをやめた）。古い設定の互換のため受け取るが、宛先には使わず、保存時に消す */
+    groupProjects: z.array(id).max(50).optional(),
     persons: z.array(id).max(200),
   }),
   /** どの経路で候補に入っても除く人 */
@@ -31,7 +32,7 @@ export type ShareRules = z.infer<typeof ShareRulesSchema>;
 
 export const DEFAULT_RULES: ShareRules = {
   enabled: false,
-  targets: { groups: [], groupProjects: [], persons: [] },
+  targets: { groups: [], persons: [] },
   excludes: [],
   classifications: ["progress"],
   allowSensitive: false,
@@ -42,7 +43,7 @@ export function normalizeRules(r: ShareRules): ShareRules {
   const u = (xs: readonly string[]) => [...new Set(xs)].sort();
   return {
     enabled: r.enabled,
-    targets: { groups: u(r.targets.groups), groupProjects: u(r.targets.groupProjects), persons: u(r.targets.persons) },
+    targets: { groups: u(r.targets.groups), persons: u(r.targets.persons) },
     excludes: u(r.excludes),
     classifications: CLASSIFICATIONS.filter((c) => r.classifications.includes(c)),
     allowSensitive: r.allowSensitive,

@@ -11,8 +11,6 @@ type Preview = {
   kind: "connection" | "group";
   inviter: { personId: string; displayName: string };
   group: { groupId: string; name: string } | null;
-  /** グループのチャンネル。参加すると全部に入る */
-  groupProjects: { groupProjectId: string; channelId: string; name: string }[];
   expiresAt: string;
 };
 
@@ -91,14 +89,7 @@ export function Invite({ me }: { me: Me | null }) {
           <h2 className="m-0 text-lg font-bold">受け入れると</h2>
           <ul className="m-0 flex flex-col gap-2 pl-5 text-[15px]">
             {isGroup ? (
-              <>
-                <li>グループ「{preview.group?.name}」のメンバーになり、メンバーの表示名が見えるようになります。</li>
-                <li>
-                  グループのすべてのチャンネルに入ります
-                  {preview.groupProjects.length > 0 && <>（{preview.groupProjects.map((p) => `#${p.name}`).join("、")}）</>}
-                  。入ったあとで、チャンネルごとにミュートできます。
-                </li>
-              </>
+              <li>グループ「{preview.group?.name}」のメンバーになり、メンバーの表示名が見えるようになります。</li>
             ) : (
               <li>{from} さんとフレンドになります。お互いの表示名とユーザー名が見えるようになります。</li>
             )}

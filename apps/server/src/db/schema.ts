@@ -164,7 +164,7 @@ export const invites = sqliteTable(
     inviterId: text("inviter_id").notNull(),
     kind: text({ enum: ["connection", "group"] }).notNull(),
     groupId: text("group_id"),
-    /** 使わない（グループに参加すると全チャンネルに入る）。古い招待の互換のため残す */
+    /** 使わない（チャンネルをやめた）。表の互換のため残す */
     groupProjectIds: text("group_project_ids").notNull().default("[]"),
     /** フレンドを直接グループに招待したとき、招待された人。null ならリンクで渡す招待 */
     inviteeId: text("invitee_id"),
@@ -193,16 +193,18 @@ export const groupMembers = sqliteTable(
   {
     groupId: text("group_id").notNull(),
     personId: text("person_id").notNull(),
-    /** owner（作った人。1人）・admin（チャンネル・招待・メンバーの管理）・member */
+    /** owner（作った人。1人）・admin（招待・メンバー・方針の管理）・member */
     role: text({ enum: ["owner", "admin", "member"] }).notNull(),
     state: text({ enum: ["active", "left", "removed"] }).notNull(),
+    /** ミュート中は、このグループ宛ての近況を受け取らない（メンバーのままでいる） */
+    muted: integer({ mode: "boolean" }).notNull().default(false),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
   (t) => [primaryKey({ columns: [t.groupId, t.personId] }), index("group_members_person").on(t.personId)],
 );
 
-/** グループの中のチャンネル（「研究室」の「#研究進捗」など）。テーブル名は group_projects のまま。グループに入ると全チャンネルに入り、要らないものはミュートする */
+/** 使わない（0.9 の途中でチャンネルをやめ、グループだけにした）。戻すときのために表は残す */
 export const groupProjects = sqliteTable(
   "group_projects",
   {
@@ -220,7 +222,6 @@ export const groupProjectMembers = sqliteTable(
   {
     groupProjectId: text("group_project_id").notNull(),
     personId: text("person_id").notNull(),
-    /** active（受け取る）・left（ミュート。そのチャンネル宛ての近況を受け取らない） */
     state: text({ enum: ["active", "left"] }).notNull(),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),

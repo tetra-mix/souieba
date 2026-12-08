@@ -11,7 +11,7 @@ export const toggle = <T extends string>(xs: T[], x: T, on: boolean): T[] => (on
 const FIELD_ERRORS = new Set(["invalid_name", "duplicate"]);
 const fieldError = (e: unknown) => (e instanceof ApiError && FIELD_ERRORS.has(e.code) ? e.message : null);
 
-/** 名前を1つ入れて送るフォーム（プロジェクト・グループ・チャンネルの作成、名前の変更など） */
+/** 名前を1つ入れて送るフォーム（プロジェクト・グループの作成、名前の変更など） */
 export function NameForm({
   label,
   submitLabel,

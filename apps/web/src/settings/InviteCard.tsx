@@ -15,7 +15,7 @@ export function InviteCard({ kind, groupId }: { kind: "connection" | "group"; gr
       <p className="m-0 mb-3 text-[15px] text-muted">
         {kind === "connection"
           ? "まだ Souieba を使っていない人に渡すリンクです。リンクから登録して受け入れた人と、フレンドになります。"
-          : "リンクを開いて受け入れた人が、このグループのすべてのチャンネルに参加します。"}
+          : "リンクを開いて受け入れた人が、このグループに参加します。"}
         リンクは7日間有効です。知らない人に渡さないでください。
       </p>
       {link ? (

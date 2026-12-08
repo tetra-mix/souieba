@@ -22,6 +22,13 @@
       "when": 1796719517124,
       "tag": "0002_friends_and_channels",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796720556400,
+      "tag": "0003_group_mute",
+      "breakpoints": true
     }
   ]
 }

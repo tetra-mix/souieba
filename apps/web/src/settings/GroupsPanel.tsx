@@ -1,10 +1,10 @@
 import { Fieldset } from "@base-ui/react/fieldset";
 import { useEffect, useState } from "react";
-import { Badge, Button, Card, CheckboxField, ConfirmButton, ErrorNotice, formatDate } from "../ui/kit.tsx";
+import { Badge, Button, Card, CheckboxField, ConfirmButton, ErrorNotice, SwitchField, formatDate } from "../ui/kit.tsx";
 import { useAction, useSettings } from "./context.tsx";
 import { InviteCard } from "./InviteCard.tsx";
 import { NameForm, PersonName, ROLE_LABEL, isAdmin, toggle } from "./shared.tsx";
-import type { Channel, Classification, Snapshot } from "./types.ts";
+import type { Classification, Snapshot } from "./types.ts";
 
 type Group = Snapshot["groups"][number];
 
@@ -20,7 +20,7 @@ export function GroupsPanel() {
         <h3 id="new-group-h" className="m-0 mb-1 text-base font-bold">
           グループを作る
         </h3>
-        <p className="m-0 mb-3 text-[15px] text-muted">作ったあとで、チャンネルを足したり、フレンドを招待したりできます。</p>
+        <p className="m-0 mb-3 text-[15px] text-muted">作ったあとで、フレンドを招待できます。</p>
         <NameForm label="名前" submitLabel="作る" onSubmit={(name) => t.call("souieba_app_group", { action: "create", name })} />
       </Card>
     </div>
@@ -38,7 +38,7 @@ function GroupInvites() {
       <h3 id="group-invites-h" className="m-0 mb-1 text-base font-bold">
         届いた招待（{snap.groupInvites.length}）
       </h3>
-      <p className="m-0 mb-2 text-[15px] text-muted">参加すると、グループのすべてのチャンネルに入ります。近況は自動では共有されません。</p>
+      <p className="m-0 mb-2 text-[15px] text-muted">参加すると、グループのメンバーになります。近況は自動では共有されません。</p>
       <ErrorNotice error={error} />
       <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
         {snap.groupInvites.map((i) => (
@@ -93,6 +93,7 @@ function GroupCard({ group }: { group: Group }) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 id={headingId} className="m-0 flex flex-wrap items-center gap-2 text-lg font-bold">
             {group.name} <Badge tone={owner ? "ok" : "info"}>{ROLE_LABEL[group.role]}</Badge>
+            {group.muted && <Badge tone="warn">ミュート中</Badge>}
           </h3>
           {admin && (
             <Button variant="ghost" onClick={() => setRenaming(true)}>
@@ -105,24 +106,14 @@ function GroupCard({ group }: { group: Group }) {
         <ErrorNotice error={error} />
       </div>
 
-      <h4 className="mt-4 mb-1 text-[15px] font-bold">チャンネル（{group.channels.length}）</h4>
-      <p className="m-0 mb-1 text-sm text-muted">ミュートしたチャンネル宛ての近況は届きません。</p>
-      {group.channels.length === 0 && <p className="m-0 text-[15px] text-muted">まだありません。</p>}
-      <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
-        {group.channels.map((c) => (
-          <ChannelItem key={c.channelId} group={group} channel={c} busy={busy} call={call} />
-        ))}
-      </ul>
-      {admin && (
-        <div className="mt-3 flex">
-          <NameForm
-            label="チャンネルを追加"
-            submitLabel="追加"
-            secondary
-            onSubmit={(name) => t.call("souieba_app_group", { action: "create_channel", groupId: group.groupId, name })}
-          />
-        </div>
-      )}
+      <div className="mt-4">
+        <SwitchField
+          checked={group.muted}
+          onChange={(v) => void call({ action: v ? "mute" : "unmute" })}
+          label="ミュート"
+          description="ミュート中は、このグループ宛ての近況を受け取りません。メンバーのままです。"
+        />
+      </div>
 
       <h4 className="mt-5 mb-1 text-[15px] font-bold">メンバー（{group.members.length}）</h4>
       <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
@@ -161,7 +152,7 @@ function GroupCard({ group }: { group: Group }) {
                   <ConfirmButton
                     label="外す"
                     title={`${m.displayName} さんをグループから外しますか`}
-                    description="このグループ経由の近況が届かなくなり、すべてのチャンネルから抜けます。"
+                    description="このグループ経由の近況が届かなくなります。"
                     confirmLabel="外す"
                     triggerVariant="ghost"
                     onConfirm={() => t.call("souieba_app_group", { action: "remove_member", groupId: group.groupId, personId: m.personId }).then(refresh)}
@@ -214,76 +205,13 @@ function GroupCard({ group }: { group: Group }) {
           description={
             owner
               ? "あなたはオーナーなので、抜けるとグループは閉じ、全員が抜けます。グループを残したいときは、先にほかのメンバーにオーナーを譲ってください。"
-              : "このグループ経由の近況が届かなくなり、あなたの近況もこのグループには届きません。すべてのチャンネルからも抜けます。"
+              : "このグループ経由の近況が届かなくなり、あなたの近況もこのグループには届きません。"
           }
           confirmLabel={owner ? "閉じる" : "抜ける"}
           onConfirm={() => t.call("souieba_app_group", { action: "leave", groupId: group.groupId }).then(refresh)}
         />
       </div>
     </Card>
-  );
-}
-
-function ChannelItem({
-  group,
-  channel: c,
-  busy,
-  call,
-}: {
-  group: Group;
-  channel: Channel;
-  busy: boolean;
-  call: (args: Record<string, unknown>) => Promise<unknown>;
-}) {
-  const { t, refresh } = useSettings();
-  const [renaming, setRenaming] = useState(false);
-  const admin = isAdmin(group.role);
-  if (renaming) {
-    return (
-      <li className="py-2">
-        <NameForm
-          label={`#${c.name} の新しい名前`}
-          submitLabel="変更"
-          initial={c.name}
-          onSubmit={(name) => t.call("souieba_app_group", { action: "rename_channel", groupId: group.groupId, channelId: c.channelId, name }).then(() => setRenaming(false))}
-          onCancel={() => setRenaming(false)}
-        />
-      </li>
-    );
-  }
-  return (
-    <li className="flex flex-wrap items-center justify-between gap-2 py-2">
-      <span className="flex flex-wrap items-center gap-2">
-        <span className="font-semibold">#{c.name}</span>
-        <span className="text-sm text-muted">{c.memberCount} 人</span>
-        {c.muted && <Badge tone="warn">ミュート中</Badge>}
-      </span>
-      <div className="flex flex-wrap gap-2">
-        <Button
-          variant="secondary"
-          disabled={busy}
-          aria-label={c.muted ? `#${c.name} のミュートを解除` : `#${c.name} をミュート`}
-          onClick={() => call({ action: c.muted ? "unmute" : "mute", channelId: c.channelId })}
-        >
-          {c.muted ? "ミュートを解除" : "ミュート"}
-        </Button>
-        {admin && (
-          <>
-            <Button variant="ghost" aria-label={`#${c.name} の名前を変える`} onClick={() => setRenaming(true)}>
-              名前を変える
-            </Button>
-            <ConfirmButton
-              label="削除"
-              title={`#${c.name} を削除しますか`}
-              description="このチャンネル宛ての共有設定は、だれにも届かなくなります。送った近況は期限まで残ります。"
-              confirmLabel="削除する"
-              triggerVariant="ghost"
-              onConfirm={() => t.call("souieba_app_group", { action: "delete_channel", groupId: group.groupId, channelId: c.channelId }).then(refresh)}
-            />
-          </>
-        )}
-      </div>
-    </li>
   );
 }
 

@@ -3,7 +3,7 @@ export type Classification = "progress" | "method" | "result" | "life";
 
 export type ShareRules = {
   enabled: boolean;
-  targets: { groups: string[]; groupProjects: string[]; persons: string[] };
+  targets: { groups: string[]; persons: string[] };
   excludes: string[];
   classifications: Classification[];
   allowSensitive: boolean;
@@ -32,8 +32,6 @@ export type Role = "owner" | "admin" | "member";
 export type FriendRequestPolicy = "everyone" | "groups" | "nobody";
 export type Profile = PersonRef & { handle: string | null; discoverable: boolean; friendRequests: FriendRequestPolicy };
 
-export type Channel = { channelId: string; name: string; muted: boolean; memberCount: number };
-
 export type Snapshot = {
   webUrl: string;
   me: Profile;
@@ -52,9 +50,10 @@ export type Snapshot = {
     groupId: string;
     name: string;
     role: Role;
+    /** ミュート中は、このグループ宛ての近況を受け取らない（メンバーのまま） */
+    muted: boolean;
     deniedClassifications: Classification[];
     members: (PersonRef & { handle: string | null; role: Role })[];
-    channels: Channel[];
   }[];
   /** 自分に届いた、グループへの直接の招待 */
   groupInvites: { inviteId: string; group: { groupId: string; name: string }; inviter: PersonRef; expiresAt: string }[];

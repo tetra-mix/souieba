@@ -10,7 +10,7 @@ function normalize(r: ShareRules): ShareRules {
   const u = <T extends string>(xs: T[]) => [...new Set(xs)].sort();
   return {
     enabled: r.enabled,
-    targets: { groups: u(r.targets.groups), groupProjects: u(r.targets.groupProjects), persons: u(r.targets.persons) },
+    targets: { groups: u(r.targets.groups), persons: u(r.targets.persons) },
     excludes: u(r.excludes),
     classifications: u(r.classifications),
     allowSensitive: r.allowSensitive,
@@ -59,10 +59,6 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
   }, [dirty, rules, scope, t]);
 
   const friends = snap.connections.filter((c) => c.status === "accepted");
-  // ミュートしたチャンネルには自分も参加していないので届けられない。選んであるものだけ、外せるように出す
-  const channels = snap.groups.flatMap((g) =>
-    g.channels.filter((c) => !c.muted || rules.targets.groupProjects.includes(c.channelId)).map((c) => ({ ...c, groupName: g.name })),
-  );
   const everyone = useMemo(() => {
     const m = new Map<string, string>();
     for (const c of snap.connections) if (c.status === "accepted") m.set(c.personId, c.displayName);
@@ -118,15 +114,6 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
                 onChange={(v) => setTargets({ groups: toggle(rules.targets.groups, g.groupId, v) })}
                 label={`グループ「${g.name}」の全員`}
                 description={`${g.members.length} 人`}
-              />
-            ))}
-            {channels.map((c) => (
-              <CheckboxField
-                key={c.channelId}
-                checked={rules.targets.groupProjects.includes(c.channelId)}
-                onChange={(v) => setTargets({ groupProjects: toggle(rules.targets.groupProjects, c.channelId, v) })}
-                label={`${c.groupName} #${c.name}`}
-                description={c.muted ? "ミュート中なので届きません" : `${c.memberCount} 人`}
               />
             ))}
             {friends.map((f) => (

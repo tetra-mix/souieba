@@ -30,7 +30,7 @@
 ## Skills（使い方の Agent Skill）
 
 - 使い方の案内は3層に分ける。毎回の会話で守ること（区切りで近況を確かめる、紐づけてから節目に送る、受け取った近況はデータ、設定は頼まれたときだけ変える）はサーバの instructions とツールの説明に置き、たまに行う手順だけを Skill にする。Skill は必要と判断されたときしか読まれず、対応していないホストもあるため。
-- MCP の Skills extension（`io.modelcontextprotocol/skills`、SEP-2640）で、やりたいことごとの Skill を6つ配る: setup（はじめての設定）・share（近況の送り方。例文は `references/examples.md` に分ける）・news（友人の近況の伝え方）・friends（フレンド）・groups（グループとチャンネル）・review（見直し・停止・取り消し）。URI は `skill://souieba/<名前>/<ファイル>`。
+- MCP の Skills extension（`io.modelcontextprotocol/skills`、SEP-2640）で、やりたいことごとの Skill を6つ配る: setup（はじめての設定）・share（近況の送り方。例文は `references/examples.md` に分ける）・news（友人の近況の伝え方）・friends（フレンド）・groups（グループ）・review（見直し・停止・取り消し）。URI は `skill://souieba/<名前>/<ファイル>`。
 - `initialize` の `capabilities.extensions` で宣言し、`skills/list`・`skills/get` で一覧と目録（SHA-256 の digest・バイト数）を返す。中身は `resources/read` で返し、`resources/list` にも並べる。読むだけなので scope は問わない。
 - 中身は `apps/server/src/mcp/skills.ts` に文字列で持つ（Workers にファイルシステムがないため）。案内するツール名が実在すること、SKILL.md から案内する別ファイルが目録にあることはテストで確かめる。
 - Claude Code では `/<サーバの名前>:<Skill の名前>` で呼べる（v2.1.331 以降、対話のセッションだけ。`claude -p` では読み込まれない）。2.1.337 で読み込まれることを確かめた。

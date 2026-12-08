@@ -11,22 +11,7 @@ import { getConnection, isConnected, listConnections, requestConnection, respond
 import type { Ctx, Principal } from "../services/context.ts";
 import { ackContext, createContext, getNextContext, revokeContext } from "../services/contexts.ts";
 import { EVENT_DEFINITIONS } from "../services/events.ts";
-import {
-  activeGroupProject,
-  activeGroup,
-  createGroup,
-  createGroupProject,
-  deleteChannel,
-  leaveGroup,
-  listMyGroups,
-  removeMember,
-  renameChannel,
-  renameGroup,
-  setGroupPolicy,
-  setProjectParticipation,
-  setRole,
-  sharesActiveGroup,
-} from "../services/groups.ts";
+import { activeGroup, createGroup, leaveGroup, listMyGroups, membership, removeMember, renameGroup, setGroupMuted, setGroupPolicy, setRole, sharesActiveGroup } from "../services/groups.ts";
 import { createInvite, incomingGroupInvites, listInvites, respondGroupInvite, revokeInvite } from "../services/invites.ts";
 import { displayNames, findByHandle, getPerson, normalizeHandle, profileOf, updateProfile } from "../services/persons.ts";
 import { persons } from "../db/schema.ts";
@@ -100,15 +85,13 @@ function resolvePerson(t: ToolCtx, ref: string): string {
   throw notFound(`@${h}`);
 }
 
-/** チャンネルの表示名（「研究室 #研究進捗」）。参加中のグループのチャンネルだけ */
-function channelLabel(t: ToolCtx, channelId: string): string | undefined {
-  const c = activeGroupProject(t, channelId);
-  const g = c ? activeGroup(t, c.groupId) : undefined;
-  return c && g ? `${g.name} #${c.name}` : undefined;
+/** 参加中のグループの名前 */
+function groupName(t: ToolCtx, groupId: string): string | undefined {
+  return membership(t, groupId, t.principal.personId) ? activeGroup(t, groupId)?.name : undefined;
 }
 
 /** プロジェクトの共有先に足し、自動共有をオンにする（すぐ適用） */
-function addShareTargets(t: ToolCtx, projectId: string, to: { friends?: string[]; channels?: string[]; groups?: string[] }) {
+function addShareTargets(t: ToolCtx, projectId: string, to: { friends?: string[]; groups?: string[] }) {
   const me = t.principal.personId;
   const scope = { type: "project" as const, id: projectId };
   const cur = readSettings(t, scope);
@@ -123,7 +106,6 @@ function addShareTargets(t: ToolCtx, projectId: string, to: { friends?: string[]
     enabled: true,
     targets: {
       groups: [...rules.targets.groups, ...(to.groups ?? [])],
-      groupProjects: [...rules.targets.groupProjects, ...(to.channels ?? [])],
       persons: [...rules.targets.persons, ...friends],
     },
     // 共有先に足した人は、除外から外す
@@ -148,7 +130,6 @@ function manageProject(t: ToolCtx, a: { action: string; projectId?: string; bind
 type GroupArgs = {
   action: string;
   groupId?: string;
-  channelId?: string;
   person?: string;
   role?: "owner" | "admin" | "member";
   name?: string;
@@ -166,16 +147,9 @@ function manageGroup(t: ToolCtx, a: GroupArgs) {
     case "leave":
       leaveGroup(t, me, a.groupId ?? "");
       return ok;
-    case "create_channel":
-      return { data: createGroupProject(t, me, a.groupId ?? "", a.name ?? "") };
-    case "rename_channel":
-      return { data: renameChannel(t, me, a.channelId ?? "", a.name ?? "") };
-    case "delete_channel":
-      deleteChannel(t, me, a.channelId ?? "");
-      return ok;
     case "mute":
     case "unmute":
-      setProjectParticipation(t, me, a.channelId ?? "", a.action === "unmute");
+      setGroupMuted(t, me, a.groupId ?? "", a.action === "mute");
       return ok;
     case "remove_member":
       if (!a.person) throw forbidden("person を指定してください");
@@ -269,7 +243,7 @@ export const TOOLS: ToolDef[] = [
     name: "souieba_project_bind",
     title: "会話をプロジェクトに紐づける",
     description:
-      "主人が「この会話を Souieba の『〇〇』に紐づけて」「この会話を研究室の #研究進捗 に流して」「@hikaru に流して」と言ったときに呼びます。返った bindingId を、この会話で souieba_context_create に渡してください。shareTo を渡すと、そのプロジェクトの自動共有をオンにし、フレンド（ユーザー名か personId）・チャンネル・グループを共有先に足します（すぐ適用されます）。ホストが会話や作業場所の識別子を持っていれば workKey に渡すと、次回も同じ紐づけを使えます。",
+      "主人が「この会話を Souieba の『〇〇』に紐づけて」「この会話を研究室のグループに流して」「@hikaru に流して」と言ったときに呼びます。返った bindingId を、この会話で souieba_context_create に渡してください。shareTo を渡すと、そのプロジェクトの自動共有をオンにし、フレンド（ユーザー名か personId）・グループを共有先に足します（すぐ適用されます）。ホストが会話や作業場所の識別子を持っていれば workKey に渡すと、次回も同じ紐づけを使えます。",
     input: z.strictObject({
       projectId: id("prj").optional(),
       projectName: z.string().min(1).max(60).optional(),
@@ -279,8 +253,7 @@ export const TOOLS: ToolDef[] = [
       shareTo: z
         .strictObject({
           friends: z.array(z.string().min(1).max(64)).max(50).optional().describe("フレンドのユーザー名（@なしでも可）か personId"),
-          channels: z.array(id("gpj")).max(50).optional().describe("グループのチャンネルの channelId"),
-          groups: z.array(id("grp")).max(50).optional().describe("グループ全体に流すときの groupId"),
+          groups: z.array(id("grp")).max(50).optional().describe("流すグループの groupId"),
         })
         .optional(),
     }),
@@ -291,12 +264,12 @@ export const TOOLS: ToolDef[] = [
       const me = t.principal.personId;
       let projectId = a.projectId as string | undefined;
       if (!projectId) {
-        // 名前がなければ、流し先のチャンネル名から作る（「研究室 #研究進捗」）
-        const channelName = a.shareTo?.channels?.[0] ? channelLabel(t, a.shareTo.channels[0]) : undefined;
-        const name = (a.projectName as string | undefined) ?? channelName;
+        // 名前がなければ、流し先のグループ名から作る（「研究室」）
+        const fromGroup = a.shareTo?.groups?.[0] ? groupName(t, a.shareTo.groups[0]) : undefined;
+        const name = (a.projectName as string | undefined) ?? fromGroup;
         if (!name) throw forbidden("projectId か projectName を指定してください");
         const found = findProjectByName(t, me, name);
-        projectId = found?.projectId ?? (a.createIfMissing || (!a.projectName && channelName) ? createProject(t, me, name).projectId : undefined);
+        projectId = found?.projectId ?? (a.createIfMissing || (!a.projectName && fromGroup) ? createProject(t, me, name).projectId : undefined);
         if (!projectId) throw forbidden(`「${name}」というプロジェクトはありません。createIfMissing を true にすると作れます`);
       }
       const project = requireProject(t, me, projectId);
@@ -413,7 +386,7 @@ export const TOOLS: ToolDef[] = [
     name: "souieba_connections_list",
     title: "フレンドとグループを見る",
     description:
-      "主人のフレンド（status: accepted）・届いた申請（pending・incoming）・送った申請（pending・outgoing）・ブロック中、参加中のグループ（チャンネル・メンバー・ロール）、届いたグループへの招待、作った招待リンクを返します。共有先の候補はここに出る人とチャンネルです。",
+      "主人のフレンド（status: accepted）・届いた申請（pending・incoming）・送った申請（pending・outgoing）・ブロック中、参加中のグループ（メンバー・ロール・ミュート）、届いたグループへの招待、作った招待リンクを返します。共有先の候補はここに出るフレンドとグループです。",
     input: z.strictObject({}),
     scope: "connections:read",
     visibility: ["model", "app"],
@@ -459,19 +432,17 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "souieba_group_manage",
-    title: "グループとチャンネルの操作",
+    title: "グループの操作",
     description: [
-      "グループ（Discord のサーバーにあたる）とチャンネルを操作します。すぐ適用されます。",
-      "create（name）: グループを作る。rename（groupId・name）: 名前を変える。leave（groupId）: 抜ける（オーナーが抜けるとグループは閉じる）。",
-      "create_channel（groupId・name）・rename_channel（channelId・name）・delete_channel（channelId）: チャンネルを管理する（オーナー・管理者）。",
-      "mute・unmute（channelId）: そのチャンネル宛ての近況を受け取らない・受け取る。",
+      "グループ（Discord のサーバーにあたる。チャンネルはない）を操作します。すぐ適用されます。",
+      "create（name）: グループを作る。rename（groupId・name）: 名前を変える（オーナー・管理者）。leave（groupId）: 抜ける（オーナーが抜けるとグループは閉じる）。",
+      "mute・unmute（groupId）: メンバーのまま、このグループ宛ての近況を受け取らない・受け取る。",
       "remove_member（groupId・person）: メンバーを外す（オーナー・管理者）。set_role（groupId・person・role）: ロールを変える（オーナーだけ。owner にするとオーナーを譲る）。",
       "set_policy（groupId・deniedClassifications）: このグループ宛ての近況に入れない内容を決める（オーナー・管理者）。",
     ].join(""),
     input: z.strictObject({
-      action: z.enum(["create", "rename", "leave", "create_channel", "rename_channel", "delete_channel", "mute", "unmute", "remove_member", "set_role", "set_policy"]),
+      action: z.enum(["create", "rename", "leave", "mute", "unmute", "remove_member", "set_role", "set_policy"]),
       groupId: id("grp").optional(),
-      channelId: id("gpj").optional(),
       person: z.string().min(1).max(64).optional().describe("相手のユーザー名か personId"),
       role: z.enum(["owner", "admin", "member"]).optional(),
       name: z.string().min(1).max(60).optional(),
@@ -504,7 +475,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "souieba_group_invite_respond",
     title: "届いたグループへの招待に応える",
-    description: "主人に届いたグループへの招待（souieba_connections_list の groupInvites）に、参加する（accept: true）か断る（accept: false）。参加するとグループの全チャンネルに入ります。",
+    description: "主人に届いたグループへの招待（souieba_connections_list の groupInvites）に、参加する（accept: true）か断る（accept: false）。",
     input: z.strictObject({ inviteId: id("ivt"), accept: z.boolean() }),
     scope: "connections:write",
     visibility: ["model", "app"],
@@ -543,7 +514,7 @@ export const TOOLS: ToolDef[] = [
     name: "souieba_policy_set",
     title: "共有設定を変える",
     description:
-      "主人の頼みで、プロジェクト（scope.type=project）か会話（scope.type=thread）の共有設定を変えます。すぐ適用されます。先に souieba_policy_get で今の設定と revision を読み、rules 全体を渡してください（baseRevision はその revision）。rules を null にすると、会話の設定を消してプロジェクトの設定に戻します。targets の persons はフレンドの personId、groupProjects はチャンネルの channelId、groups はグループの groupId です。",
+      "主人の頼みで、プロジェクト（scope.type=project）か会話（scope.type=thread）の共有設定を変えます。すぐ適用されます。先に souieba_policy_get で今の設定と revision を読み、rules 全体を渡してください（baseRevision はその revision）。rules を null にすると、会話の設定を消してプロジェクトの設定に戻します。targets の persons はフレンドの personId、groups はグループの groupId です。",
     input: z.strictObject({ scope: settingsScope, rules: ShareRulesSchema.nullable(), baseRevision: z.number().int().min(0) }),
     scope: "policy:write",
     visibility: ["model"],
@@ -662,12 +633,10 @@ export const TOOLS: ToolDef[] = [
   {
     name: "souieba_app_group",
     title: "グループの操作",
-    description: "グループとチャンネルの操作（設定画面専用。souieba_group_manage と同じ。旧名の create_project・join_project・leave_project も受ける）。",
+    description: "グループの操作（設定画面専用。souieba_group_manage と同じ）。",
     input: z.strictObject({
-      action: z.enum(["create", "rename", "leave", "create_channel", "rename_channel", "delete_channel", "mute", "unmute", "remove_member", "set_role", "set_policy", "create_project", "join_project", "leave_project"]),
+      action: z.enum(["create", "rename", "leave", "mute", "unmute", "remove_member", "set_role", "set_policy"]),
       groupId: id("grp").optional(),
-      channelId: id("gpj").optional(),
-      groupProjectId: id("gpj").optional(),
       personId: id("per").optional(),
       role: z.enum(["owner", "admin", "member"]).optional(),
       name: z.string().min(1).max(60).optional(),
@@ -676,10 +645,7 @@ export const TOOLS: ToolDef[] = [
     scope: "connections:write",
     visibility: ["app"],
     annotations: write({ destructiveHint: true }),
-    handler: (t, a) => {
-      const legacy: Record<string, string> = { create_project: "create_channel", join_project: "unmute", leave_project: "mute" };
-      return manageGroup(t, { ...a, action: legacy[a.action] ?? a.action, channelId: a.channelId ?? a.groupProjectId, person: a.personId });
-    },
+    handler: (t, a) => manageGroup(t, { ...a, person: a.personId }),
   },
   {
     name: "souieba_app_invite",
@@ -690,7 +656,6 @@ export const TOOLS: ToolDef[] = [
       kind: z.enum(["connection", "group"]).optional(),
       groupId: id("grp").optional(),
       inviteeId: id("per").optional(),
-      groupProjectIds: z.array(id("gpj")).max(50).optional(),
       maxUses: z.number().int().min(1).max(100).optional(),
       inviteId: id("ivt").optional(),
     }),

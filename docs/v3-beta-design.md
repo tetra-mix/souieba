@@ -19,7 +19,7 @@
 | 版 | 日付 | 変更 |
 |---|---|---|
 | 0.6 | 2026-12-08 | 初版（DOCX） |
-| 0.9 | 2026-12-08 | フレンドとグループを Discord 型にする（ユーザー名での申請と承認、グループ＝サーバー・チャンネル・ロール・ミュート・フレンドへの直接招待）。確認待ちをやめ、主人に頼まれた AI が共有範囲を広げる変更もすぐ適用できるようにする。設定をほぼすべて AI のツールから行えるようにする（Passkey・ホストの接続・アカウント削除は Web だけ）。Skill を friends・groups に分ける。MCP Events を extensions で名乗る（2・4・6・7・8・10・11・12・16・17） |
+| 0.9 | 2026-12-08 | フレンドとグループを Discord 型にする（ユーザー名での申請と承認、グループ＝サーバー・ロール・ミュート・フレンドへの直接招待。チャンネルはいったん入れたが、グループだけで足りるとしてやめた）。確認待ちをやめ、主人に頼まれた AI が共有範囲を広げる変更もすぐ適用できるようにする。設定をほぼすべて AI のツールから行えるようにする（Passkey・ホストの接続・アカウント削除は Web だけ）。Skill を friends・groups に分ける。MCP Events を extensions で名乗る（2・4・6・7・8・10・11・12・16・17） |
 | 0.8 | 2026-12-08 | 使い方の案内を instructions・ツールの説明・Skill の3層に分け、Skill をやりたいことごとの5つ（setup・share・news・invite・review）にする（4.2・8.2）。Claude Code（2.1.337）が MCP の Skill を読み込むことを確認 |
 | 0.7 | 2026-12-08 | 8章の souieba_events_capabilities の scope を実装に合わせる（events:read → profile:read）。メールをやめ、Passkey を作るだけで登録する（10.1、11.1、16、17）。新規登録の既定を「誰でも」にする。使い方の Skill を MCP の Skills extension で配る（2、3、8）。MCP 2026-07-28（server/discover）に対応する（8、13）。Claude Code など Client ID Metadata Document のホストの認可を直す（10.1）。認証基盤（Better Auth）の論点を決定済みにする（14、17） |
 
@@ -164,8 +164,8 @@ v2はHooksで発言のたびに近況を確かめていたが、v3のRemote MCP�
 
 | 概念 | 意味 | 主な制約 |
 |---|---|---|
-| Group | Discordのサーバーにあたる、招待で参加する共同グループ | 中央管理。複数のチャンネル（Channel）を持つ |
-| Membership | グループとチャンネルへの参加、ロール | owner・admin・member。参加すると全チャンネルに入り、チャンネルごとにミュートできる |
+| Group | Discordのサーバーにあたる、招待で参加する共同グループ | 中央管理。チャンネルは持たない（話題を分けたいときはグループを分ける） |
+| Membership | グループへの参加、ロール、ミュート | owner・admin・member。ミュート中はメンバーのまま、グループ宛ての近況を受け取らない |
 | Account | Passkeyでログインする主体 | 内部IDで表す。メールなどの連絡先は持たない |
 | Person | 人間として表示される主体 | 表示名と、重ならないユーザー名（@handle）を持つ。表示名変更で履歴を壊さない。登録時に決めなければ表示名は「名前未設定」、ユーザー名は仮の名前 |
 | AgentConnection | AIホストとの接続 | installation／sessionを監査可能にする |
@@ -190,7 +190,7 @@ v2はHooksで発言のたびに近況を確かめていたが、v3のRemote MCP�
 
 | テーブル候補 | 主要カラム | 保持・削除 |
 |---|---|---|
-| groups / group_members / group_projects（チャンネル） / group_project_members | group_id, channel_id, person_id, role（owner・admin・member）, state（チャンネルは active か left＝ミュート） | 脱退・失効・ミュート時は新着配信の対象外 |
+| groups / group_members | group_id, person_id, role（owner・admin・member）, state, muted | 脱退・失効・ミュート時は新着配信の対象外。チャンネルの表（group_projects・group_project_members）は使わない |
 | share_rules | owner_id, scope_type, scope_id, target_type, target_id, effect | プロジェクト・スレッド別に保存。revisionで競合を検査 |
 | accounts | id, signup_invite_id, created_at, deleted_at（メールなどの連絡先は持たない） | 削除要求後30日以内に匿名化または削除 |
 | passkeys | id（credential ID）, account_id, public_key, counter, backed_up | アカウント削除時に削除 |
@@ -216,7 +216,7 @@ v2はHooksで発言のたびに近況を確かめていたが、v3のRemote MCP�
 | souieba_context_create | 近況候補を送信し自動共有を評価 | context:write | 共有設定に従う |
 | souieba_context_revoke | 撤回 | context:write | すぐ |
 | souieba_context_history | 送った近況の履歴 | policy:read | — |
-| souieba_project_bind | 会話をProjectに紐づけ。shareToでフレンド・チャンネル・グループへ流す | project:bind（shareToはpolicy:writeも） | すぐ |
+| souieba_project_bind | 会話をProjectに紐づけ。shareToでフレンド・グループへ流す | project:bind（shareToはpolicy:writeも） | すぐ |
 | souieba_project_manage | Projectの作成・名前の変更・削除・紐づけの解除 | policy:write | すぐ |
 | souieba_settings_open | MCP Appsの設定を表示 | policy:read | — |
 | souieba_policy_get | Policy参照 | policy:read | — |
@@ -226,7 +226,7 @@ v2はHooksで発言のたびに近況を確かめていたが、v3のRemote MCP�
 | souieba_connections_list | フレンド・申請・グループ・届いた招待・招待リンク | connections:read | — |
 | souieba_friend_request | フレンド申請、未登録の人への招待リンク | connections:write | すぐ |
 | souieba_friend_respond | 承認・拒否・ブロック・ブロック解除・フレンド解除 | connections:write | すぐ |
-| souieba_group_manage | グループ・チャンネル・ミュート・メンバー・ロール・方針 | connections:write | すぐ |
+| souieba_group_manage | グループ・ミュート・メンバー・ロール・方針 | connections:write | すぐ |
 | souieba_group_invite / souieba_group_invite_respond | フレンドへの直接招待・招待リンク／届いた招待への参加・辞退 | connections:write | すぐ |
 | souieba_invite_revoke | 招待の取り消し | connections:write | すぐ |
 | souieba_events_capabilities | イベント対応状況 | profile:read | — |
@@ -270,7 +270,7 @@ v2 はCLIを中心に、Skill 1つ（細部は `souieba skill get` で取る）�
 | share | 近況を送る前・迷ったとき | 送るタイミング、書き方、書いてはいけないこと、分類の選び方。良い例・悪い例は `references/examples.md` に分け、迷ったときだけ読ませる |
 | news | 「友だちの近況ある？」 | 確かめて伝える口調、ack、1度に伝える件数 |
 | friends | フレンドを探す・申請・承認・ブロック | ユーザー名での申請、未登録の人への招待リンク、見つかり方の設定 |
-| groups | グループとチャンネル | 作成、招待、参加、ミュート、ロールと管理 |
+| groups | グループ | 作成、招待、参加、ミュート、ロールと管理 |
 | review | 共有の見直し・停止・取り消し | 届く相手の確かめ方、止める・狭める、近況の取り消し、ホストの接続の取り消し |
 
 - MCPのSkills extension（`io.modelcontextprotocol/skills`、SEP-2640）で配る。URIは `skill://souieba/<名前>/<ファイル>`。能力の `extensions` で宣言し、`skills/list`・`skills/get` で一覧と目録（SHA-256のdigest・バイト数）、`resources/read` で中身を返す。
@@ -325,7 +325,7 @@ Passkeyを失くしたときの復旧手段は持たない。同期されるPass
 | profile:read | Person参照 | 初回同意 |
 | profile:write | 表示名・ユーザー名・見つかり方の変更 | 初回同意 |
 | connections:read | 接続参照 | 初回同意 |
-| connections:write | フレンド申請・承認・ブロック、グループとチャンネル、招待 | 初回同意。すぐ適用 |
+| connections:write | フレンド申請・承認・ブロック、グループ、招待 | 初回同意。すぐ適用 |
 | context:read | 受信取得 | 初回同意 |
 | context:write | 作成・撤回 | 追加同意 |
 | context:share | 自動共有の有効化・宛先拡大 | 初回同意。すぐ適用（0.9で確認待ちをやめた） |
@@ -402,13 +402,14 @@ UI部品はBase UI（@base-ui/react）を使う。複数宛先の検索・選択
 
 紐づけはアカウントとホスト接続に結びつけて保存し、他アカウントの参照やクライアントの自己申告だけで指定された宛先を拒否する。配信は自動共有が有効になった後の近況から始める。
 
-### 11.5 グループとチャンネル（Discord 型）
+### 11.5 グループ（Discord 型）
 
-グループはDiscordのサーバー、チャンネルはその中のチャンネルにあたる。たとえば「研究室」に「#研究進捗」「#論文読み会」「#雑談」がある。グループと参加状態は中央サーバーに保存し、どの端末・AIホストからも同じ状態を参照する。
+グループはDiscordのサーバーにあたり、研究室やサークルなど何人かで近況を共有する場。チャンネルは持たない（0.9の途中で入れたが、近況は会話の区切りに一言届くだけで量が少なく、送る側がプロジェクトと内容の種類で絞れるので、グループだけで足りるとした。話題を分けたいときはグループを分ける）。グループと参加状態は中央サーバーに保存し、どの端末・AIホストからも同じ状態を参照する。
 
-- 参加: 招待リンクか、フレンドからの直接の招待（「届いた招待」に出て、本人が参加か辞退を押す）で入る。参加すると全チャンネルに入り、要らないチャンネルはミュートする。新しいチャンネルができると、全員がそのチャンネルに入る。
-- ロール: オーナー（作った人。1人）・管理者・メンバー。チャンネルの作成・名前の変更・削除、招待、メンバーを外す、グループの共通方針はオーナーと管理者。ロールの変更とオーナーの譲渡はオーナーだけ。オーナーが抜けるとグループは閉じる。
-- 流す: 「この会話を研究室の #研究進捗 に流して」で、紐づけと共有先（チャンネル）を一度に決める。チャンネルのメンバー（ミュートしていない人）に届く。グループ全体に流すこともできる。
+- 参加: 招待リンクか、フレンドからの直接の招待（「届いた招待」に出て、本人が参加か辞退を押す）で入る。
+- ミュート: 要らなくなったら、メンバーのままミュートする。ミュート中は、そのグループ宛ての近況を受け取らない（個人として宛先に入っていれば届く）。
+- ロール: オーナー（作った人。1人）・管理者・メンバー。名前の変更、招待、メンバーを外す、グループの共通方針はオーナーと管理者。ロールの変更とオーナーの譲渡はオーナーだけ。オーナーが抜けるとグループは閉じる。
+- 流す: 「この会話を研究室に流して」で、紐づけと共有先（グループ）を一度に決める。ミュートしていないメンバー全員に届く。
 - 名簿は同じグループのメンバーだけが見られる。グループの共通方針（届けない内容）は、そのグループ経由の宛先に効く。
 - メンバーと個別にフレンドになる必要はない。個人として流したいときは、フレンド申請を送る（申請を受ける設定が「同じグループのメンバーだけ」の人にも届く）。
 
@@ -515,7 +516,7 @@ v2のセルフホスト（Node.js、node:sqlite、Caddy）をv3 Betaの配布対
 13. Claude Code など Client ID Metadata Document を使うホストが、ループバックの任意のポートでOAuth接続できる。
 14. MCP 2026-07-28 のホストが `server/discover` から接続でき、MCPで配るSkill（setup・share・news・friends・groups・review）を読み込める。
 15. ユーザー名の完全一致で人を探し、フレンド申請と承認でつながれる。検索で見つからない設定・申請を受けない設定・ブロックが守られる。
-16. グループに入ると全チャンネルに入り、ミュートしたチャンネル宛ての近況は届かない。オーナー・管理者・メンバーの権限が守られる。
+16. グループに流した近況はメンバーに届き、ミュートしたメンバーには届かない。オーナー・管理者・メンバーの権限が守られる。
 17. 主人に頼まれたAIは、共有範囲を広げる変更・申請の承認・ブロック解除をすぐ適用できる。Passkey・AIホストの接続・アカウントの削除はAIからできない。
 
 ## 17. 未確定事項

@@ -5,7 +5,7 @@
  * まだ登録していない人には、リンクで渡す。
  */
 import { and, eq, gt, isNull, sql } from "drizzle-orm";
-import { accounts, groupProjects as groupProjectsTable, invites } from "../db/schema.ts";
+import { accounts, invites } from "../db/schema.ts";
 import { newId, newSecret, sha256 } from "../lib/crypto.ts";
 import { DAY_MS, isoAfter } from "../lib/time.ts";
 import { badRequest, forbidden, gone, notFound } from "../errors.ts";
@@ -37,7 +37,7 @@ function countOpen(ctx: Ctx, me: string): number {
 export async function createInvite(
   ctx: Ctx,
   me: string,
-  opts: { kind: "connection" } | { kind: "group"; groupId: string; maxUses: number; groupProjectIds?: string[]; inviteeId?: string },
+  opts: { kind: "connection" } | { kind: "group"; groupId: string; maxUses: number; inviteeId?: string },
 ) {
   if (countOpen(ctx, me) >= MAX_OPEN_INVITES) throw badRequest("limit_reached", "有効な招待が多すぎます。使わない招待を取り消してください");
   let groupId: string | null = null;
@@ -113,19 +113,10 @@ export async function previewInvite(ctx: Ctx, code: string, viewer?: string) {
   const { row, inviter } = await findUsable(ctx, code, { signupBy: viewer });
   const group = row.groupId ? activeGroup(ctx, row.groupId) : undefined;
   if (row.kind === "group" && !group) throw gone("invite_expired", "このグループはなくなりました");
-  const projects = group
-    ? ctx.db
-        .select()
-        .from(groupProjectsTable)
-        .where(and(eq(groupProjectsTable.groupId, group.id), isNull(groupProjectsTable.deletedAt)))
-        .all()
-        .map((p) => ({ groupProjectId: p.id, channelId: p.id, name: p.name }))
-    : [];
   return {
     kind: row.kind,
     inviter: { personId: inviter.id, displayName: inviter.displayName },
     group: group ? { groupId: group.id, name: group.name } : null,
-    groupProjects: projects,
     expiresAt: row.expiresAt,
   };
 }

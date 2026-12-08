@@ -28,7 +28,7 @@ description: Remote MCP のツール、OAuth、MCP Events の仕様。
 | `policy:read` | 共有設定を見る、設定画面を開く |
 | `context:write` | 近況を送る・撤回する、受け取った近況を「伝えた」と記録する |
 | `project:bind` | 会話をプロジェクトに紐づける |
-| `connections:write` | フレンド申請・承認・ブロック、グループとチャンネルの操作、招待 |
+| `connections:write` | フレンド申請・承認・ブロック、グループの操作、招待 |
 | `context:share` | 共有範囲を広げる |
 | `policy:write` | 共有設定・プロジェクトを変える（すぐ適用される） |
 | `events:manage` | Webhook を購読する |
@@ -37,7 +37,7 @@ description: Remote MCP のツール、OAuth、MCP Events の仕様。
 
 | ツール | 説明 |
 |---|---|
-| `souieba_project_bind` | 会話をプロジェクトに紐づけ、`bindingId` を返す。`workKey` に会話を識別する値を渡す。`shareTo` でフレンド・チャンネル・グループへの共有も同時に始める |
+| `souieba_project_bind` | 会話をプロジェクトに紐づけ、`bindingId` を返す。`workKey` に会話を識別する値を渡す。`shareTo` でフレンド・グループへの共有も同時に始める |
 | `souieba_project_manage` | プロジェクトの作成・名前の変更・削除・紐づけの解除 |
 | `souieba_context_create` | 近況（1〜2文、280字まで）を送る。宛先はサーバが共有設定から決める。`idempotencyKey` で再送を1つにまとめる |
 | `souieba_context_get` | 届いた近況のうち、まだ伝えていない先頭の1件を返し、5分間ほかのホストに渡さない |
@@ -46,7 +46,7 @@ description: Remote MCP のツール、OAuth、MCP Events の仕様。
 | `souieba_profile_get` / `souieba_profile_update` | 表示名・ユーザー名（@handle）・検索で見つかるか・申請を受ける相手 |
 | `souieba_people_find` | ユーザー名の完全一致で人を探す |
 | `souieba_connections_list` / `souieba_friend_request` / `souieba_friend_respond` | フレンドとグループの一覧・フレンド申請（未登録の人には招待リンク）・承認・拒否・ブロック・解除 |
-| `souieba_group_manage` / `souieba_group_invite` / `souieba_group_invite_respond` / `souieba_invite_revoke` | グループ（Discord のサーバーにあたる）とチャンネル・ミュート・ロール、招待、届いた招待への参加、招待の取り消し |
+| `souieba_group_manage` / `souieba_group_invite` / `souieba_group_invite_respond` / `souieba_invite_revoke` | グループ（Discord のサーバーにあたる）・ミュート・ロール、招待、届いた招待への参加、招待の取り消し |
 | `souieba_policy_get` / `souieba_policy_set` | 共有設定を見る・変える（すぐ適用される） |
 | `souieba_settings_open` | 設定画面（MCP Apps の `ui://souieba/settings.html`）を開く |
 | `souieba_events_capabilities` | Events（Webhook）の対応状況 |
