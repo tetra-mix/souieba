@@ -7,11 +7,9 @@ import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "driz
 
 // ---- アカウントと認証 ----
 
-/** OAuth・Passkey でログインする主体。メールは登録と復旧にだけ使い、Person ID にしない */
+/** OAuth・Passkey でログインする主体。メールアドレスなどの連絡先は持たない（Passkey だけで登録・ログインする） */
 export const accounts = sqliteTable("accounts", {
   id: text().primaryKey(),
-  /** 小文字に揃えたメールアドレス。削除後は null（匿名化） */
-  email: text().unique(),
   /** 招待制で登録に使った招待。登録で1回分を使い、その招待の受け入れでは数えない（1回だけ） */
   signupInviteId: text("signup_invite_id"),
   createdAt: text("created_at").notNull(),
@@ -44,33 +42,15 @@ export const passkeys = sqliteTable(
   (t) => [index("passkeys_account").on(t.accountId)],
 );
 
-/** メール確認（登録・復旧）の確認コード。ハッシュだけを持ち、回数と期限で総当たりを防ぐ */
-export const emailChallenges = sqliteTable(
-  "email_challenges",
-  {
-    id: text().primaryKey(),
-    email: text().notNull(),
-    purpose: text({ enum: ["signup", "recover"] }).notNull(),
-    codeHash: text("code_hash").notNull(),
-    attempts: integer().notNull().default(0),
-    createdAt: text("created_at").notNull(),
-    expiresAt: text("expires_at").notNull(),
-    consumedAt: text("consumed_at"),
-  },
-  (t) => [index("email_challenges_email").on(t.email, t.createdAt)],
-);
-
 /**
- * 登録の途中の状態（メール確認を終え、Passkey を作る前）と、WebAuthn のチャレンジ。
+ * 登録・ログインの途中の状態（Passkey を作る・使う前）と、WebAuthn のチャレンジ。
  * ブラウザには ID だけを短命の Cookie で渡す
  */
 export const authFlows = sqliteTable("auth_flows", {
   idHash: text("id_hash").primaryKey(),
   kind: text({ enum: ["register", "authenticate"] }).notNull(),
-  /** signup（新規。account_id は作る予定の ID）・recover（メールで復旧）・add（ログイン中に追加）・login */
-  purpose: text({ enum: ["signup", "recover", "add", "login"] }).notNull(),
-  /** signup のとき、確認済みのメール */
-  email: text(),
+  /** signup（新規。account_id は作る予定の ID）・add（ログイン中に追加）・login */
+  purpose: text({ enum: ["signup", "add", "login"] }).notNull(),
   accountId: text("account_id"),
   /** signup のとき、登録の画面から来た招待（招待制の登録で使う） */
   inviteId: text("invite_id"),

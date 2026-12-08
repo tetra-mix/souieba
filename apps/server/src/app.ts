@@ -9,7 +9,6 @@ import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
 import { z } from "zod";
-import { type Mailer, createMailer } from "./auth/mail.ts";
 import {
   ALL_SCOPES,
   OAuthError,
@@ -35,9 +34,8 @@ import {
   readSession,
   registrationOptions,
   requireRecentLogin,
-  startEmail,
+  signupOptions,
   verifyAuthentication,
-  verifyEmail,
   verifyRegistration,
 } from "./auth/web-auth.ts";
 import { bodyLimit } from "./body-limit.ts";
@@ -48,7 +46,7 @@ import { SecretBox, newId } from "./lib/crypto.ts";
 import { type McpDeps, callTool, handleMcpMessage } from "./mcp/server.ts";
 import { isLoopback, isPrivateOrLoopback, normalizeIp, rateLimitKey } from "./net.ts";
 import { RateLimiter } from "./ratelimit.ts";
-import { activeAccount, deleteAccount, exportAccount, listAgentConnections, personOfAccount, renamePerson, revokeAgentConnection } from "./services/account.ts";
+import { deleteAccount, exportAccount, listAgentConnections, personOfAccount, renamePerson, revokeAgentConnection } from "./services/account.ts";
 import type { Ctx, Principal } from "./services/context.ts";
 import type { Fetcher } from "./services/events.ts";
 import { acceptInvite, previewInvite } from "./services/invites.ts";
@@ -64,9 +62,8 @@ export type AppDeps = {
   /** 直前の接続元の IP（Workers では CF-Connecting-IP） */
   remoteAddr: (c: Context<Env>) => string;
   log?: (line: Record<string, unknown>) => void;
-  /** 外への HTTP（Webhook・Client ID Metadata Document・メール）。テストで差し替える */
+  /** 外への HTTP（Webhook・Client ID Metadata Document）。テストで差し替える */
   fetcher?: Fetcher;
-  mailer?: Mailer;
   /** MCP Apps の設定画面（1ファイルの HTML）。Workers では Static Assets から読む */
   loadSettingsHtml: () => Promise<string>;
   /** Webhook の送信待ちができたときに起こす（Durable Object の alarm） */
@@ -94,7 +91,6 @@ export function createApp(deps: AppDeps) {
   const now = deps.now ?? (() => new Date());
   const log = deps.log ?? ((line) => console.log(JSON.stringify(line)));
   const fetcher: Fetcher = deps.fetcher ?? ((req) => fetch(req));
-  const mailer = deps.mailer ?? createMailer(config, log);
   const box = new SecretBox(config.secretKey);
   const mcpDeps: McpDeps = { version: VERSION, box, fetcher, loadSettingsHtml: deps.loadSettingsHtml };
   const fetchFn = ((input: RequestInfo | URL, init?: RequestInit) => fetcher(new Request(input, init))) as typeof fetch;
@@ -262,27 +258,22 @@ export function createApp(deps: AppDeps) {
 
   app.get("/api/config", (c) => c.json({ ok: true, data: { registration: config.registration, mcpUrl: config.mcpUrl, version: VERSION } }));
 
-  app.use("/api/email/*", limit("auth"));
   app.use("/api/passkey/*", limit("auth"));
   app.use("/api/invites/*", limit("auth"));
 
-  app.post("/api/email/start", async (c) => {
-    const b = await json(c, z.strictObject({ email: z.string().max(320), purpose: z.enum(["signup", "recover"]), inviteCode: z.string().max(100).optional() }));
-    return c.json({ ok: true, data: await startEmail(ctxOf(c), mailer, b) });
-  });
-  app.post("/api/email/verify", async (c) => {
-    const b = await json(c, z.strictObject({ challengeId: z.string().max(60), code: z.string().max(20), inviteCode: z.string().max(100).optional() }));
-    const r = await verifyEmail(ctxOf(c), b);
+  // 新規登録。Passkey を作るだけで、アカウントができる（メールなどは聞かない）
+  app.post("/api/passkey/signup/options", async (c) => {
+    const b = await json(c, z.strictObject({ inviteCode: z.string().max(100).optional() }));
+    const r = await signupOptions(ctxOf(c), b);
     setFlow(c, r.flowToken);
-    return c.json({ ok: true, data: { purpose: r.purpose } });
+    return c.json({ ok: true, data: { options: r.options, purpose: r.purpose } });
   });
+  // ログイン中に Passkey を足す（別の端末で使えるように）。最近ログインしたときだけ
   app.post("/api/passkey/register/options", async (c) => {
     await json(c, z.strictObject({}));
-    const s = await readSession(ctxOf(c), getCookie(c, sessionCookie));
-    const flowToken = getCookie(c, flowCookie);
-    // 登録・復旧の途中（flow あり）なら flow を、なければログイン中のアカウントに追加する（最近ログインしたときだけ）
-    if (!flowToken && s) requireRecentLogin(ctxOf(c), s);
-    const r = await registrationOptions(ctxOf(c), flowToken ? { flowToken } : s ? { sessionAccountId: s.accountId } : {});
+    const s = await session(c);
+    requireRecentLogin(ctxOf(c), s);
+    const r = await registrationOptions(ctxOf(c), { sessionAccountId: s.accountId });
     setFlow(c, r.flowToken);
     return c.json({ ok: true, data: { options: r.options, purpose: r.purpose } });
   });
@@ -300,17 +291,6 @@ export function createApp(deps: AppDeps) {
       sessionAccountId: s?.accountId,
     });
     await startSession(c, r.accountId);
-    if (r.purpose === "recover") {
-      // 本人が知らない復旧に気づけるよう、知らせる
-      const email = activeAccount(ctxOf(c), r.accountId)?.email;
-      if (email) {
-        await mailer({
-          to: email,
-          subject: "Souieba: Passkey を作り直しました",
-          text: `メールの確認コードで Souieba のアカウントを復旧し、新しい Passkey を作りました。これまでの Passkey とログイン、AI ホストに渡したアクセスはすべて無効になりました。AI ホストからは、もう一度 Souieba に接続し直してください。\n\n心当たりがなければ、すぐに ${config.publicUrl}/recover から復旧し直し、アカウントの画面で AI ホストの接続を確かめてください。`,
-        }).catch(() => undefined);
-      }
-    }
     return c.json({ ok: true, data: { purpose: r.purpose } });
   });
   app.post("/api/passkey/login/options", async (c) => {
@@ -335,13 +315,11 @@ export function createApp(deps: AppDeps) {
     const s = await session(c);
     const ctx = ctxOf(c);
     const person = personOfAccount(ctx, s.accountId)!;
-    const account = activeAccount(ctx, s.accountId)!;
     return c.json({
       ok: true,
       data: {
         personId: person.id,
         displayName: person.displayName,
-        email: account.email,
         passkeys: passkeysOf(ctx, s.accountId).map((p) => ({ id: p.id, name: p.name, createdAt: p.createdAt, lastUsedAt: p.lastUsedAt, backedUp: p.backedUp })),
         agentConnections: listAgentConnections(ctx, s.accountId),
         recentLogin: s.createdAt > new Date(ctx.now.getTime() - RECENT_LOGIN_MS).toISOString(),

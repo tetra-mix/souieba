@@ -9,10 +9,10 @@ type H = ReturnType<typeof harness>;
 
 /** A と B が友だちになり、それぞれ AI ホストをつなぐ */
 async function pair(h: H) {
-  const a = await h.signup("a@example.com", "あおい");
+  const a = await h.signup("あおい");
   const inv = await a.api("POST", "/api/app/call", { name: "souieba_app_invite", arguments: { action: "create", kind: "connection" } });
   const code = new URL(inv.body.data.url).hash.slice(1);
-  const b = await h.signup("b@example.com", "ぶんた");
+  const b = await h.signup("ぶんた");
   const acc = await b.api("POST", "/api/invites/accept", { code });
   expect(acc.status).toBe(200);
   const hostA = await h.connectHost(a);
@@ -38,15 +38,36 @@ let seq = 0;
 const key = () => `idem_${String(++seq).padStart(8, "0")}`;
 
 describe("登録・招待", () => {
-  it("招待リンクからメール確認と Passkey 登録を済ませ、元の招待に戻って承認できる（受入 1）", async () => {
-    const h = harness({ config: { registration: "invite", signupAllowlist: ["a@example.com"] } });
-    // 招待制では、許可リストにない人は招待なしで登録できない
-    const b0 = h.browser();
-    const denied = await b0.api("POST", "/api/email/start", { email: "x@example.com", purpose: "signup" });
-    expect(denied.status).toBe(403);
+  it("Passkey を作るだけで登録でき、表示名はあとで決められる", async () => {
+    const h = harness();
+    const a = await h.signup();
+    const me = await a.api("GET", "/api/me");
+    expect(me.body.data.displayName).toBe("名前未設定");
+    expect(me.body.data).not.toHaveProperty("email");
+    const r = await a.api("PATCH", "/api/me", { displayName: "あおい" });
+    expect(r.status).toBe(200);
+    expect((await a.api("GET", "/api/me")).body.data.displayName).toBe("あおい");
+    // 登録の options は、この端末の Passkey（Touch ID など）を先に勧める
+    const o = await h.browser().api("POST", "/api/passkey/signup/options", {});
+    expect(o.body.data.options.hints).toEqual(["client-device"]);
+    expect(o.body.data.options.authenticatorSelection).toMatchObject({ residentKey: "required", userVerification: "required" });
+  });
 
-    // 許可リストのアドレス（最初の運営者）は招待なしで登録できる
-    const a = await h.signup("a@example.com", "あおい");
+  it("登録を止めている・上限に達したときは登録できない", async () => {
+    const closed = harness({ config: { registration: "closed" } });
+    expect((await closed.browser().api("POST", "/api/passkey/signup/options", {})).status).toBe(403);
+    const full = harness({ config: { maxAccounts: 1 } });
+    await full.signup("あおい");
+    expect((await full.browser().api("POST", "/api/passkey/signup/options", {})).status).toBe(403);
+  });
+
+  it("招待制では、最初の1人のあとは招待リンクからだけ登録でき、元の招待に戻って承認できる（受入 1）", async () => {
+    const h = harness({ config: { registration: "invite" } });
+    // 最初の1人（運営者）は招待なしで登録できる
+    const a = await h.signup("あおい");
+    // 2人目からは招待が要る
+    expect((await h.browser().api("POST", "/api/passkey/signup/options", {})).status).toBe(403);
+
     const inv = await a.api("POST", "/api/app/call", { name: "souieba_app_invite", arguments: { action: "create", kind: "connection" } });
     const url = new URL(inv.body.data.url);
     expect(url.pathname).toBe("/invite");
@@ -56,7 +77,7 @@ describe("登録・招待", () => {
     const preview = await anon.api("POST", "/api/invites/preview", { code });
     expect(preview.body.data.inviter.displayName).toBe("あおい");
 
-    const b = await h.signup("b@example.com", "ぶんた", code);
+    const b = await h.signup("ぶんた", code);
     const acc = await b.api("POST", "/api/invites/accept", { code });
     expect(acc.body.data.kind).toBe("connection");
     const list = await b.api("POST", "/api/app/call", { name: "souieba_app_snapshot", arguments: {} });
@@ -66,30 +87,19 @@ describe("登録・招待", () => {
     expect(again.status).toBe(410);
   });
 
-  it("登録済みのメールで登録しようとしても、応答からは分からない", async () => {
+  it("誰でも登録できるときは、招待リンクから登録してつながれる", async () => {
     const h = harness();
-    await h.signup("a@example.com", "あおい");
-    const b = h.browser();
-    const r = await b.api("POST", "/api/email/start", { email: "a@example.com", purpose: "signup" });
-    expect(r.status).toBe(200);
-    expect(h.mail.at(-1)!.subject).toContain("登録済み");
-  });
-
-  it("確認コードは5回までしか試せない", async () => {
-    const h = harness();
-    const b = h.browser();
-    const s = await b.api("POST", "/api/email/start", { email: "x@example.com", purpose: "signup" });
-    for (let i = 0; i < 5; i++) {
-      const r = await b.api("POST", "/api/email/verify", { challengeId: s.body.data.challengeId, code: "00000000" });
-      expect(r.status).toBe(400);
-    }
-    const r = await b.api("POST", "/api/email/verify", { challengeId: s.body.data.challengeId, code: h.lastCode("x@example.com") });
-    expect(r.body.error.code).toBe("too_many_attempts");
+    const a = await h.signup("あおい");
+    const inv = await a.api("POST", "/api/app/call", { name: "souieba_app_invite", arguments: { action: "create", kind: "connection" } });
+    const code = new URL(inv.body.data.url).hash.slice(1);
+    const b = await h.signup(undefined, code);
+    const acc = await b.api("POST", "/api/invites/accept", { code });
+    expect(acc.body.data.kind).toBe("connection");
   });
 
   it("Passkey でログインでき、別のオリジンの応答は通らない", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
+    const a = await h.signup("あおい");
     const b = h.browser();
     const o = await b.api("POST", "/api/passkey/login/options", {});
     const bad = await b.api("POST", "/api/passkey/login/verify", { response: await a.auth.authenticate(o.body.data.options, { origin: "https://evil.example" }) });
@@ -100,29 +110,26 @@ describe("登録・招待", () => {
     expect((await b.api("GET", "/api/me")).body.data.displayName).toBe("あおい");
   });
 
-  it("メールで復旧し、新しい Passkey を登録すると、古い Passkey とセッションは無効になり、メールで知らせる", async () => {
+  it("ログイン中に別の端末の Passkey を足すと、どちらでもログインできる", async () => {
     const h = harness();
-    const old = await h.signup("a@example.com", "あおい");
-    const host = await h.connectHost(old);
-    const b = h.browser();
-    const s = await b.api("POST", "/api/email/start", { email: "a@example.com", purpose: "recover" });
-    await b.api("POST", "/api/email/verify", { challengeId: s.body.data.challengeId, code: h.lastCode("a@example.com") });
+    const a = await h.signup("あおい");
     const { SoftAuthenticator } = await import("./support/authenticator.ts");
-    const auth = await new SoftAuthenticator("souieba.test", "https://souieba.test").init();
-    const o = await b.api("POST", "/api/passkey/register/options", {});
-    expect(o.body.data.purpose).toBe("recover");
-    const r = await b.api("POST", "/api/passkey/register/verify", { response: await auth.register(o.body.data.options) });
+    const second = await new SoftAuthenticator("souieba.test", "https://souieba.test").init();
+    const o = await a.api("POST", "/api/passkey/register/options", {});
+    expect(o.body.data.purpose).toBe("add");
+    const r = await a.api("POST", "/api/passkey/register/verify", { response: await second.register(o.body.data.options) });
     expect(r.status).toBe(200);
-    expect((await b.api("GET", "/api/me")).body.data.passkeys).toHaveLength(1);
-    expect((await old.api("GET", "/api/me")).status).toBe(401);
-    // 乗っ取った人が繋いでいた AI ホストも使えなくなる
-    expect((await host.rpc("tools/list")).status).toBe(401);
-    expect(h.mail.at(-1)?.subject).toContain("Passkey を作り直しました");
+    expect((await a.api("GET", "/api/me")).body.data.passkeys).toHaveLength(2);
+    const b = h.browser();
+    const lo = await b.api("POST", "/api/passkey/login/options", {});
+    expect((await b.api("POST", "/api/passkey/login/verify", { response: await second.authenticate(lo.body.data.options) })).status).toBe(200);
+    // ログインしていないブラウザからは足せない
+    expect((await h.browser().api("POST", "/api/passkey/register/options", {})).status).toBe(401);
   });
 
   it("Passkey の追加・削除は、ログインから時間が経っていると再ログインを求める", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
+    const a = await h.signup("あおい");
     h.clock.advance(11 * 60_000);
     const o = await a.api("POST", "/api/passkey/register/options", {});
     expect(o.status).toBe(403);
@@ -131,7 +138,7 @@ describe("登録・招待", () => {
 
   it("別のオリジンからの API 呼び出し（CSRF）は断る", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
+    const a = await h.signup("あおい");
     const r = await a.api("PATCH", "/api/me", { displayName: "x" }, { origin: "https://evil.example" });
     expect(r.status).toBe(403);
   });
@@ -139,12 +146,12 @@ describe("登録・招待", () => {
 
 describe("招待の回数", () => {
   it("1回分の招待で登録できるのは1人だけ。登録した本人は、その招待を受け入れられる", async () => {
-    const h = harness({ config: { registration: "invite", signupAllowlist: ["a@example.com"] } });
-    const a = await h.signup("a@example.com", "あおい");
+    const h = harness({ config: { registration: "invite" } });
+    const a = await h.signup("あおい");
     const inv = await a.api("POST", "/api/app/call", { name: "souieba_app_invite", arguments: { action: "create", kind: "connection" } });
     const code = new URL(inv.body.data.url).hash.slice(1);
-    const b = await h.signup("b@example.com", "ぶんた", code);
-    await expect(h.signup("c@example.com", "ちか", code)).rejects.toThrow();
+    const b = await h.signup("ぶんた", code);
+    await expect(h.signup("ちか", code)).rejects.toThrow();
     const acc = await b.api("POST", "/api/invites/accept", { code });
     expect(acc.status).toBe(200);
   });
@@ -153,7 +160,7 @@ describe("招待の回数", () => {
 describe("OAuth と Remote MCP", () => {
   it("MCP ホストが OAuth で接続し、tools/list と read-only のツールを実行できる（受入 2）", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
+    const a = await h.signup("あおい");
     const host = await h.connectHost(a, { ui: false });
     const list = await host.rpc("tools/list");
     const names = list.body.result.tools.map((t: any) => t.name);
@@ -174,7 +181,7 @@ describe("OAuth と Remote MCP", () => {
         return Response.json({ client_id: clientId, client_name: "Loopback Host", redirect_uris: ["http://localhost/callback"], token_endpoint_auth_method: "none" });
       },
     });
-    const a = await h.signup("a@example.com", "あおい");
+    const a = await h.signup("あおい");
     const check = (redirect_uri: string) =>
       a.api("POST", "/api/oauth/check", {
         params: { response_type: "code", client_id: clientId, redirect_uri, code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", code_challenge_method: "S256" },
@@ -199,7 +206,7 @@ describe("OAuth と Remote MCP", () => {
 
   it("MCP Apps 対応のホストでは設定画面専用のツールと ui:// のリソースを出す", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
+    const a = await h.signup("あおい");
     const host = await h.connectHost(a);
     const list = await host.rpc("tools/list");
     const app = list.body.result.tools.find((t: any) => t.name === "souieba_app_snapshot");
@@ -210,7 +217,7 @@ describe("OAuth と Remote MCP", () => {
 
   it("scope が足りないツールは 403 insufficient_scope", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
+    const a = await h.signup("あおい");
     const host = await h.connectHost(a, { scopes: ["profile:read", "context:read"] });
     const r = await host.tool("souieba_project_bind", { projectName: "x", createIfMissing: true });
     expect(r.status).toBe(403);
@@ -219,7 +226,7 @@ describe("OAuth と Remote MCP", () => {
 
   it("リフレッシュトークンは入れ替わり、使い回すと系列ごと失効する", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
+    const a = await h.signup("あおい");
     const host = await h.connectHost(a);
     const old = host.refreshToken;
     const r1 = await h.token({ grant_type: "refresh_token", refresh_token: old, client_id: host.clientId });
@@ -233,7 +240,7 @@ describe("OAuth と Remote MCP", () => {
 
   it("PKCE が合わない・認可コードを2回使うのは断る", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
+    const a = await h.signup("あおい");
     const reg = await (
       await h.app.request("https://souieba.test/oauth/register", {
         method: "POST",
@@ -286,8 +293,8 @@ describe("共有と配信", () => {
 
   it("未紐づけ・自動共有オフ・未承認の相手には配信されない（受入 3, 11）", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
-    const b = await h.signup("b@example.com", "ぶんた");
+    const a = await h.signup("あおい");
+    const b = await h.signup("ぶんた");
     const hostA = await h.connectHost(a);
     const hostB = await h.connectHost(b);
     // 未紐づけ
@@ -426,8 +433,8 @@ describe("共有と配信", () => {
 
   it("ブロック解除はモデル用のツールからはできず、設定画面（MCP Apps）からはできる。グループの参加・方針も設定画面から変えられる", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
-    const b = await h.signup("b@example.com", "ぶんた");
+    const a = await h.signup("あおい");
+    const b = await h.signup("ぶんた");
     const call = (u: typeof a, name: string, args: unknown) => u.api("POST", "/api/app/call", { name, arguments: args });
     const g = await call(a, "souieba_app_group", { action: "create", name: "研究室" });
     const groupId = g.body.data.groupId;
@@ -445,8 +452,8 @@ describe("共有と配信", () => {
 
   it("グループを抜けて招待で戻っても、以前のプロジェクトへの参加は戻らない", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
-    const b = await h.signup("b@example.com", "ぶんた");
+    const a = await h.signup("あおい");
+    const b = await h.signup("ぶんた");
     const call = (u: typeof a, name: string, args: unknown) => u.api("POST", "/api/app/call", { name, arguments: args });
     const groupId = (await call(a, "souieba_app_group", { action: "create", name: "研究室" })).body.data.groupId;
     const groupProjectId = (await call(a, "souieba_app_group", { action: "create_project", groupId, name: "実験" })).body.data.groupProjectId;
@@ -465,8 +472,8 @@ describe("共有と配信", () => {
 
   it("接続の承認をエージェントに頼むと確認待ちになる", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
-    const b = await h.signup("b@example.com", "ぶんた");
+    const a = await h.signup("あおい");
+    const b = await h.signup("ぶんた");
     const g = await a.api("POST", "/api/app/call", { name: "souieba_app_group", arguments: { action: "create", name: "研究室" } });
     const inv = await a.api("POST", "/api/app/call", { name: "souieba_app_invite", arguments: { action: "create", kind: "group", groupId: g.body.data.groupId } });
     await b.api("POST", "/api/invites/accept", { code: new URL(inv.body.data.url).hash.slice(1) });
@@ -482,9 +489,9 @@ describe("共有と配信", () => {
 
   it("スレッドの設定はその会話だけを置き換え、除外はどの経路でも効く。グループの方針で禁じた分類は届かない", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
-    const b = await h.signup("b@example.com", "ぶんた");
-    const c = await h.signup("c@example.com", "ちか");
+    const a = await h.signup("あおい");
+    const b = await h.signup("ぶんた");
+    const c = await h.signup("ちか");
     const g = await a.api("POST", "/api/app/call", { name: "souieba_app_group", arguments: { action: "create", name: "研究室" } });
     const groupId = g.body.data.groupId;
     const gp = await a.api("POST", "/api/app/call", { name: "souieba_app_group", arguments: { action: "create_project", groupId, name: "研究進捗" } });
@@ -527,7 +534,7 @@ describe("共有と配信", () => {
 
   it("revision が古い保存は断る（同時更新）", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
+    const a = await h.signup("あおい");
     const p = await a.api("POST", "/api/app/call", { name: "souieba_app_project", arguments: { action: "create", name: "個人開発" } });
     const scope = { type: "project", id: p.body.data.projectId };
     const rules = { enabled: false, targets: { groups: [], groupProjects: [], persons: [] }, excludes: [], classifications: ["progress"], allowSensitive: false };
@@ -586,7 +593,7 @@ describe("Events（Webhook）", () => {
 
   it("challenge を返さないコールバック・非公開のホストは購読できない", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
+    const a = await h.signup("あおい");
     const host = await h.connectHost(a);
     h.setWebhookHandler(async () => Response.json({ challenge: "wrong" }));
     const r = await host.rpc("events/subscribe", { name: "friend.context.available", arguments: {}, delivery, cursor: null });
@@ -615,7 +622,7 @@ describe("削除とエクスポート", () => {
 
   it("ログインから時間が経っていると、削除の前に再ログインを求める", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
+    const a = await h.signup("あおい");
     h.clock.advance(DAY_MS);
     const del = await a.api("POST", "/api/me/delete", { confirm: "DELETE" });
     expect(del.body.error.code).toBe("reauthentication_required");
@@ -623,7 +630,7 @@ describe("削除とエクスポート", () => {
 
   it("AI ホストとの接続を取り消すと、そのトークンは使えない", async () => {
     const h = harness();
-    const a = await h.signup("a@example.com", "あおい");
+    const a = await h.signup("あおい");
     const host = await h.connectHost(a);
     const me = await a.api("GET", "/api/me");
     const id = me.body.data.agentConnections[0].connectionId;

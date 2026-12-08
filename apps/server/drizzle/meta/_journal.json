@@ -8,6 +8,13 @@
       "when": 1796664995280,
       "tag": "0000_v3_beta",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796714213777,
+      "tag": "0001_passkey_only",
+      "breakpoints": true
     }
   ]
 }

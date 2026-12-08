@@ -1,15 +1,20 @@
 import { Form } from "@base-ui/react/form";
 import { useState } from "react";
 import { type Me, api } from "../lib/api.ts";
-import { registerPasskey } from "../lib/passkey.ts";
+import { addPasskey } from "../lib/passkey.ts";
 import { navigate } from "../lib/router.ts";
 import { Badge, Button, Card, ConfirmButton, ErrorNotice, Notice, PageTitle, TextField, formatDate } from "../ui/kit.tsx";
 
 export function Account({ me, reload }: { me: Me; reload: () => Promise<void> }) {
   return (
     <>
-      <PageTitle lead={me.email ?? undefined}>アカウント</PageTitle>
+      <PageTitle>アカウント</PageTitle>
       <div className="flex flex-col gap-6">
+        {me.displayName === "名前未設定" && (
+          <Notice title="表示名を決めてください">
+            <p>友だちの AI には、あなたの近況の差出人としてこの名前が見えます。下の「プロフィール」から変えられます。</p>
+          </Notice>
+        )}
         <ConnectCard mcpUrl={me.mcpUrl} hasHosts={me.agentConnections.length > 0} />
         <ProfileCard me={me} reload={reload} />
         <PasskeysCard me={me} reload={reload} />
@@ -112,7 +117,14 @@ function PasskeysCard({ me, reload }: { me: Me; reload: () => Promise<void> }) {
       <h2 id="passkeys-h" className="m-0 text-lg font-bold">
         Passkey
       </h2>
-      <p className="mt-2 mb-4 text-[15px] text-muted">失くしたときに備えて、別の端末やパスワード管理アプリにも Passkey を作っておくと安心です。</p>
+      <p className="mt-2 mb-4 text-[15px] text-muted">
+        Souieba にはメールでの復旧がありません。Passkey をすべて失くすと、アカウントに戻れなくなります。「同期済み」の Passkey（iCloud キーチェーンなど）があるか、別の端末にも Passkey を作っておいてください。
+      </p>
+      {!me.passkeys.some((p) => p.backedUp) && me.passkeys.length < 2 && (
+        <div className="mb-4">
+          <Notice tone="warn">いまの Passkey はこの端末にしかありません。端末を失くすとログインできなくなるので、別の端末の Passkey を追加してください。</Notice>
+        </div>
+      )}
       <ul className="m-0 mb-4 flex list-none flex-col divide-y divide-line p-0">
         {me.passkeys.map((p) => (
           <li key={p.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
@@ -148,7 +160,7 @@ function PasskeysCard({ me, reload }: { me: Me; reload: () => Promise<void> }) {
           setBusy(true);
           setError(null);
           try {
-            await registerPasskey();
+            await addPasskey();
             await reload();
           } catch (e) {
             setError(e);

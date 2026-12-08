@@ -5,11 +5,11 @@
 ## アカウントと Passkey
 
 - ログインは Passkey（WebAuthn）だけ。パスワードはない。RP ID は公開 URL のホスト名。
-- メールは、新規登録と Passkey の復旧の本人確認にだけ使う。8桁の数字のコードを送り、10分有効、5回間違えると使えない。同じアドレスへの送信は15分に3回まで。
-- 登録済みかどうかを応答から推測されないよう、応答は常に同じにし、メールの中身だけを変える（登録済みなら「登録済みです」のメール、未登録の復旧には何も送らない）。
-- 確認が済むと、Passkey の登録へ進む状態（auth_flows）を作り、その ID を `__Host-souieba_flow` Cookie（15分、SameSite=Strict）に入れる。
-- 復旧で新しい Passkey を作ると、既存の Passkey とセッションをすべて消す。
-- 招待制（`SOUIEBA_REGISTRATION=invite`）では、使える招待コードがないと登録できない。`SOUIEBA_SIGNUP_ALLOWLIST` のアドレス（最初の運営者）だけは招待なしで登録できる。招待はコードを確かめるだけで、受け入れはログイン後に本人が押す。
+- メールアドレスなどの連絡先は持たない。登録は「Passkey で始める」を押して Passkey を作るだけで、そのときアカウントができる（`POST /api/passkey/signup/options` → `POST /api/passkey/register/verify`）。表示名は任意で、決めなければ「名前未設定」にし、あとでアカウントの画面から変える。
+- 途中の状態（作る予定のアカウント ID・WebAuthn のチャレンジ）は auth_flows に置き、その ID を `__Host-souieba_flow` Cookie（15分、SameSite=Strict）に入れる。
+- Passkey は、この端末の認証器（Mac の Touch ID・iCloud キーチェーン、Windows Hello など）を先に勧める（WebAuthn の hints `client-device`）。ヒントなので、スマートフォンやセキュリティキーも選べる。
+- 復旧の手段は持たない。Passkey をすべて失くすと、アカウントに戻れない。代わりに、同期される Passkey（iCloud キーチェーン・Google パスワードマネージャーなど）を勧め、ログイン中に別の端末の Passkey を足せるようにする（`POST /api/passkey/register/options`、ログインから10分以内）。同期されていない Passkey が1つだけのときは、アカウントの画面で追加を促す。
+- 新規登録（`SOUIEBA_REGISTRATION`）は、`open`（既定。誰でも）・`invite`（招待コードがないと登録できない。ただし、まだ誰もいないときの最初の1人は除く）・`closed`（止める）。上限は `SOUIEBA_MAX_ACCOUNTS`。招待はコードを確かめるだけで、受け入れはログイン後に本人が押す。
 
 ## Web のセッション
 
@@ -31,9 +31,11 @@
 
 ## なぜこうしたか
 
-- 一般の利用者が対象なので、パスワードを持たせない。メール OTP を毎回のログインに使わないのは、フィッシングに弱く、メールの遅延で使いにくいため。
+- 一般の利用者が対象なので、パスワードを持たせない。v2 と同じく「アカウントを作る」手間をなくしたいので、メールの確認もやめた（送信元のドメインを用意する運用の手間もなくなる）。
+- メールをやめた代わりに、Passkey を失くしたときの復旧はない。Passkey の多くは同期されるので、まずはそれで足りるとみる。足りなければ、復旧コードや、友だちによる承認を足す。
+- 誰でも登録できるので、ボットの登録は、入口の IP ごとの回数制限・登録の上限で抑える。足りなければ Cloudflare Turnstile を足す。
 - 認可サーバを外部（Better Auth など）に出さず DO の SQLite に持つのは、トークン・接続・失効を共有設定と同じトランザクションで扱えるため。
 
 ## 関連するコード
 
-`apps/server/src/auth/web-auth.ts`・`oauth.ts`・`mail.ts`、`apps/server/src/app.ts`（`/api/*`・`/oauth/*`）、`apps/web/src/pages/`
+`apps/server/src/auth/web-auth.ts`・`oauth.ts`、`apps/server/src/app.ts`（`/api/*`・`/oauth/*`）、`apps/web/src/pages/`

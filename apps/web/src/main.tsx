@@ -4,10 +4,10 @@ import { type Me, api, getMe, rememberNext } from "./lib/api.ts";
 import { navigate, usePath } from "./lib/router.ts";
 import { Account } from "./pages/Account.tsx";
 import { Authorize } from "./pages/Authorize.tsx";
-import { EmailFlow } from "./pages/EmailFlow.tsx";
 import { Home } from "./pages/Home.tsx";
 import { Invite } from "./pages/Invite.tsx";
 import { Login } from "./pages/Login.tsx";
+import { Signup } from "./pages/Signup.tsx";
 import { SettingsApp } from "./settings/SettingsApp.tsx";
 import { webTransport } from "./settings/web-transport.ts";
 import { Layout } from "./ui/Layout.tsx";
@@ -20,7 +20,6 @@ const TITLES: Record<string, string> = {
   "/": "Souieba",
   "/login": "ログイン",
   "/signup": "登録",
-  "/recover": "Passkey の復旧",
   "/invite": "招待",
   "/oauth/authorize": "AI ホストの接続",
   "/account": "アカウント",
@@ -86,10 +85,7 @@ function App() {
       page = <Login />;
       break;
     case "/signup":
-      page = <EmailFlow key="signup" purpose="signup" registration={config.registration} />;
-      break;
-    case "/recover":
-      page = <EmailFlow key="recover" purpose="recover" registration={config.registration} />;
+      page = <Signup registration={config.registration} />;
       break;
     case "/invite":
       page = <Invite me={me} />;

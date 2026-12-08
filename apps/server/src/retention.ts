@@ -12,7 +12,6 @@ import {
   authFlows,
   bindings,
   deliveries,
-  emailChallenges,
   eventOutbox,
   invites,
   oauthClients,
@@ -53,7 +52,6 @@ export function runRetention(db: DB, now: Date) {
     out.deliveries = count(db.delete(deliveries).where(lt(deliveries.createdAt, ago(now, RETENTION.deliveryDays))).run());
     out.audit = count(db.delete(auditEvents).where(lt(auditEvents.createdAt, ago(now, RETENTION.auditDays))).run());
     db.delete(shareSettingsHistory).where(lt(shareSettingsHistory.createdAt, ago(now, RETENTION.settingsHistoryDays))).run();
-    db.delete(emailChallenges).where(lt(emailChallenges.expiresAt, n)).run();
     db.delete(authFlows).where(lt(authFlows.expiresAt, n)).run();
     db.delete(oauthCodes).where(lt(oauthCodes.expiresAt, n)).run();
     db.delete(oauthTokens).where(or(lt(oauthTokens.expiresAt, n), lt(oauthTokens.revokedAt, ago(now, 1)))).run();

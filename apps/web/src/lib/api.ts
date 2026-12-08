@@ -31,7 +31,6 @@ export async function api<T = unknown>(method: "GET" | "POST" | "PATCH" | "DELET
 export type Me = {
   personId: string;
   displayName: string;
-  email: string | null;
   passkeys: { id: string; name: string; createdAt: string; lastUsedAt: string | null; backedUp: boolean }[];
   agentConnections: { connectionId: string; clientName: string; scopes: string[]; createdAt: string; lastUsedAt: string | null }[];
   recentLogin: boolean;

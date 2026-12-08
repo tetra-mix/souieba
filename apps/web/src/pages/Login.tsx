@@ -44,9 +44,7 @@ export function Login({ reason }: { reason?: string }) {
         <li>
           はじめてなら <Link href="/signup">登録</Link>
         </li>
-        <li>
-          Passkey を失くしたら <Link href="/recover">メールで復旧</Link>
-        </li>
+        <li>Passkey は、作った端末か、同期しているパスワード管理アプリ（iCloud キーチェーンなど）から使えます</li>
       </ul>
     </>
   );

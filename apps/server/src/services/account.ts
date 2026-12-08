@@ -44,14 +44,6 @@ export function countAccounts(ctx: Ctx): number {
   return ctx.db.select({ n: sql<number>`count(*)` }).from(accounts).where(isNull(accounts.deletedAt)).get()?.n ?? 0;
 }
 
-export function accountByEmail(ctx: Ctx, email: string) {
-  return ctx.db
-    .select()
-    .from(accounts)
-    .where(and(eq(accounts.email, email), isNull(accounts.deletedAt)))
-    .get();
-}
-
 export function activeAccount(ctx: Ctx, accountId: string) {
   return ctx.db
     .select()
@@ -68,15 +60,14 @@ export function personOfAccount(ctx: Ctx, accountId: string) {
     .get();
 }
 
-export function createAccount(ctx: Ctx, email: string, rawName: string, accountId = newId("acc"), signupInviteId: string | null = null) {
+export function createAccount(ctx: Ctx, rawName: string, accountId = newId("acc"), signupInviteId: string | null = null) {
   const displayName = validDisplayName(rawName);
-  if (accountByEmail(ctx, email)) throw badRequest("already_registered", "このメールアドレスは登録済みです");
   if (countAccounts(ctx) >= ctx.config.maxAccounts) throw badRequest("registration_full", "Beta の登録が上限に達しました");
   const personId = newId("per");
   const now = ctx.now.toISOString();
   ctx.db.transaction(() => {
     if (signupInviteId && !consumeInvite(ctx, signupInviteId)) throw gone("invite_expired", "招待リンクが使えなくなりました。招待した人に新しいリンクを頼んでください");
-    ctx.db.insert(accounts).values({ id: accountId, email, signupInviteId, createdAt: now }).run();
+    ctx.db.insert(accounts).values({ id: accountId, signupInviteId, createdAt: now }).run();
     ctx.db.insert(persons).values({ id: personId, accountId, displayName, createdAt: now }).run();
   });
   audit(ctx, { actorId: personId, action: "account.create", target: accountId });
@@ -171,7 +162,7 @@ export function exportAccount(ctx: Ctx, accountId: string, personId: string) {
     .all();
   return {
     exportedAt: ctx.now.toISOString(),
-    account: { accountId, email: account?.email ?? null, createdAt: account?.createdAt },
+    account: { accountId, createdAt: account?.createdAt },
     person: { personId, displayName: person?.displayName, createdAt: person?.createdAt },
     passkeys: ctx.db.select({ name: passkeys.name, createdAt: passkeys.createdAt, lastUsedAt: passkeys.lastUsedAt }).from(passkeys).where(eq(passkeys.accountId, accountId)).all(),
     agentConnections: listAgentConnections(ctx, accountId),
@@ -212,7 +203,7 @@ export function deleteAccount(ctx: Ctx, accountId: string, personId: string) {
     ctx.db.delete(passkeys).where(eq(passkeys.accountId, accountId)).run();
     ctx.db.delete(webSessions).where(eq(webSessions.accountId, accountId)).run();
     ctx.db.update(persons).set({ displayName: "削除されたユーザー", deletedAt: now }).where(eq(persons.id, personId)).run();
-    ctx.db.update(accounts).set({ email: null, deletedAt: now }).where(eq(accounts.id, accountId)).run();
+    ctx.db.update(accounts).set({ deletedAt: now }).where(eq(accounts.id, accountId)).run();
   });
   audit(ctx, { actorId: personId, action: "account.delete", target: accountId });
 }

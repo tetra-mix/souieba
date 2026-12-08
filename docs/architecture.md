@@ -34,7 +34,7 @@ AI ホスト（Claude・ChatGPT など）から使う、中央の Remote MCP サ
 |---|---|---|
 | Worker の入口 | `apps/server/src/worker.ts`・`edge.ts` | 静的ファイルの配信、本文の大きさ・トークンの有無の検査、IP ごとのレート制限、DO への転送、cron |
 | アプリ | `apps/server/src/app.ts` | Hono のルート（OAuth・`/mcp`・`/api/*`） |
-| 認証 | `apps/server/src/auth/` | メールの確認コード・Passkey・セッション・OAuth |
+| 認証 | `apps/server/src/auth/` | Passkey・セッション・OAuth |
 | MCP | `apps/server/src/mcp/` | JSON-RPC の処理とツール |
 | ドメイン | `apps/server/src/services/` | 人・接続・グループ・プロジェクト・共有設定・近況・招待・Events・監査 |
 | 画面 | `apps/web/` | Web 画面と MCP Apps の設定画面 |

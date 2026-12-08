@@ -1,9 +1,9 @@
 /**
- * ブラウザでの認証。Passkey を優先し、メールは初回登録と復旧の確認にだけ使う（ソーシャルログインは使わない）。
- *  登録: メール → 確認コード → Passkey を作る → アカウントができ、ログインする
+ * ブラウザでの認証。Passkey だけを使う（メール・パスワード・ソーシャルログインは使わない）。
+ *  登録: 「Passkey で始める」→ Passkey を作る → アカウントができ、ログインする（表示名はあとで決める）
  *  ログイン: Passkey（discoverable credential。ユーザー名は入れない）
- *  復旧: メール → 確認コード → 新しい Passkey を作る
- * 途中の状態（確認済みのメール・WebAuthn のチャレンジ）は auth_flows に置き、ブラウザには推測できない ID だけを Cookie で渡す。
+ *  失くしたとき: 別の端末の Passkey（同期された Passkey や、追加しておいた Passkey）でログインする。メールでの復旧はない
+ * 途中の状態（WebAuthn のチャレンジ・作る予定のアカウント ID）は auth_flows に置き、ブラウザには推測できない ID だけを Cookie で渡す。
  */
 import {
   type AuthenticationResponseJSON,
@@ -13,129 +13,53 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
-import { and, eq, gt, ne, sql } from "drizzle-orm";
-import { authFlows, emailChallenges, passkeys, webSessions } from "../db/schema.ts";
-import { fromB64url, b64url, newId, newSecret, numericCode, sha256, timingSafeEqual } from "../lib/crypto.ts";
+import { and, eq } from "drizzle-orm";
+import { authFlows, passkeys, webSessions } from "../db/schema.ts";
+import { fromB64url, b64url, newId, newSecret, sha256 } from "../lib/crypto.ts";
 import { DAY_MS, MINUTE_MS, isoAfter } from "../lib/time.ts";
-import { ApiError, badRequest, forbidden, notFound, tooManyRequests, unauthorized } from "../errors.ts";
-import { accountByEmail, activeAccount, countAccounts, createAccount, endAgentSessions, personOfAccount } from "../services/account.ts";
+import { ApiError, badRequest, forbidden, notFound, unauthorized } from "../errors.ts";
+import { activeAccount, countAccounts, createAccount, personOfAccount } from "../services/account.ts";
 import { audit } from "../services/audit.ts";
 import type { Ctx } from "../services/context.ts";
 import { isInviteUsable, usableInviteId } from "../services/invites.ts";
 import { checkName } from "../services/safety.ts";
-import type { Mailer } from "./mail.ts";
 
-const CODE_DIGITS = 8;
-const CODE_TTL_MS = 10 * MINUTE_MS;
-const MAX_CODE_ATTEMPTS = 5;
-const MAX_CODES_PER_WINDOW = 3;
-const CODE_WINDOW_MS = 15 * MINUTE_MS;
 const FLOW_TTL_MS = 15 * MINUTE_MS;
 export const SESSION_TTL_MS = 7 * DAY_MS;
 /** アカウントの削除など、取り消せない操作の前に求めるログインの新しさ */
 export const RECENT_LOGIN_MS = 10 * MINUTE_MS;
 const MAX_PASSKEYS = 10;
+/** 登録で表示名を決めなかったときの名前。あとでアカウントの画面から変えられる */
+export const DEFAULT_DISPLAY_NAME = "名前未設定";
 
-const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+// ---- 登録 ----
 
-export function normalizeEmail(raw: string): string {
-  const e = raw.trim().normalize("NFKC").toLowerCase();
-  if (e.length > 254 || !EMAIL_RE.test(e)) throw badRequest("invalid_email", "メールアドレスの形が正しくありません");
-  return e;
+/**
+ * 招待制のとき、招待が要るか。まだ誰もいないとき（最初の1人）は要らない。
+ * 最初の1人は誰でもなれるので、invite にするのは、自分のアカウントを作ってからにする
+ */
+function inviteRequired(ctx: Ctx): boolean {
+  return ctx.config.registration === "invite" && countAccounts(ctx) > 0;
 }
 
-// ---- メール確認 ----
-
-export async function startEmail(ctx: Ctx, mailer: Mailer, input: { email: string; purpose: "signup" | "recover"; inviteCode?: string }) {
-  const email = normalizeEmail(input.email);
-  const since = new Date(ctx.now.getTime() - CODE_WINDOW_MS).toISOString();
-  const recent =
-    ctx.db
-      .select({ n: sql<number>`count(*)` })
-      .from(emailChallenges)
-      .where(and(eq(emailChallenges.email, email), gt(emailChallenges.createdAt, since)))
-      .get()?.n ?? 0;
-  if (recent >= MAX_CODES_PER_WINDOW) throw tooManyRequests("確認メールの送信が多すぎます。15分ほど待ってからやり直してください");
-
-  if (input.purpose === "signup") {
-    if (ctx.config.registration === "closed") throw forbidden("現在、新規登録を受け付けていません");
-    if (inviteRequired(ctx, email)) {
-      if (!input.inviteCode) throw forbidden("Beta の登録は招待リンクからだけ行えます");
-      await usableInviteId(ctx, input.inviteCode);
-    }
-    if (countAccounts(ctx) >= ctx.config.maxAccounts) throw forbidden("Beta の登録が上限に達しました");
-  }
-
-  const existing = accountByEmail(ctx, email);
-  const code = numericCode(CODE_DIGITS);
-  // 登録済みかどうかを応答から推測されないよう、送るメールの中身だけを変え、応答は同じにする
-  let sendCode = true;
-  if (input.purpose === "signup" && existing) sendCode = false;
-  if (input.purpose === "recover" && !existing) sendCode = false;
-  const id = newId("emc");
-  ctx.db
-    .insert(emailChallenges)
-    .values({
-      id,
-      email,
-      purpose: input.purpose,
-      // 送らないときは、誰も知らない値のハッシュにする（どのコードでも通らない）
-      codeHash: await sha256(sendCode ? `${id}:${code}` : newSecret("x")),
-      createdAt: ctx.now.toISOString(),
-      expiresAt: isoAfter(ctx.now, CODE_TTL_MS),
-    })
-    .run();
-  const url = ctx.config.publicUrl;
-  if (sendCode) {
-    await mailer({
-      to: email,
-      subject: `Souieba の確認コード: ${code}`,
-      text: `Souieba の${input.purpose === "signup" ? "登録" : "アカウントの復旧"}の確認コードです。\n\n${code}\n\n10分以内に、開いている画面に入力してください。心当たりがなければ、このメールは破棄してください。\n\n${url}`,
-    });
-  } else if (input.purpose === "signup") {
-    await mailer({
-      to: email,
-      subject: "Souieba: このメールアドレスは登録済みです",
-      text: `このメールアドレスは Souieba に登録済みです。ログインできないときは、ログイン画面の「Passkey を失くした」から復旧してください。\n\n${url}/recover`,
-    });
-  }
-  return { challengeId: id, expiresAt: isoAfter(ctx.now, CODE_TTL_MS) };
+function checkRegistrationOpen(ctx: Ctx) {
+  if (ctx.config.registration === "closed") throw forbidden("現在、新規登録を受け付けていません");
+  if (countAccounts(ctx) >= ctx.config.maxAccounts) throw forbidden("Beta の登録が上限に達しました");
 }
 
-/** 招待制のとき、招待が要るか。SOUIEBA_SIGNUP_ALLOWLIST のアドレス（最初の運営者など）は要らない */
-function inviteRequired(ctx: Ctx, email: string): boolean {
-  return ctx.config.registration === "invite" && !ctx.config.signupAllowlist.includes(email);
-}
-
-/** 確認コードを確かめ、Passkey の登録へ進む状態（flow）を作る。flow の ID を Cookie に入れる */
-export async function verifyEmail(ctx: Ctx, input: { challengeId: string; code: string; inviteCode?: string }) {
-  const row = ctx.db.select().from(emailChallenges).where(eq(emailChallenges.id, input.challengeId)).get();
-  const invalid = () => badRequest("invalid_code", "確認コードが違うか、期限が切れています");
-  if (!row || row.consumedAt || row.expiresAt <= ctx.now.toISOString()) throw invalid();
-  if (row.attempts >= MAX_CODE_ATTEMPTS) throw badRequest("too_many_attempts", "確認コードを何度も間違えました。最初からやり直してください");
-  ctx.db
-    .update(emailChallenges)
-    .set({ attempts: row.attempts + 1 })
-    .where(eq(emailChallenges.id, row.id))
-    .run();
-  const code = input.code.replace(/\s|-/g, "");
-  if (!/^\d+$/.test(code) || !(await timingSafeEqual(await sha256(`${row.id}:${code}`), row.codeHash))) throw invalid();
-  ctx.db.update(emailChallenges).set({ consumedAt: ctx.now.toISOString() }).where(eq(emailChallenges.id, row.id)).run();
-
-  if (row.purpose === "signup") {
-    let inviteId: string | null = null;
-    if (input.inviteCode) inviteId = await usableInviteId(ctx, input.inviteCode).catch(() => null);
-    if (inviteRequired(ctx, row.email) && !inviteId) throw forbidden("招待リンクが使えなくなりました。招待した人に新しいリンクを頼んでください");
-    return createFlow(ctx, { kind: "register", purpose: "signup", email: row.email, accountId: newId("acc"), inviteId });
-  }
-  const account = accountByEmail(ctx, row.email);
-  if (!account) throw invalid();
-  return createFlow(ctx, { kind: "register", purpose: "recover", accountId: account.id });
+/** 新規登録を始める。作る予定のアカウント ID で flow を作り、Passkey を作るための options を返す */
+export async function signupOptions(ctx: Ctx, input: { inviteCode?: string }) {
+  checkRegistrationOpen(ctx);
+  let inviteId: string | null = null;
+  if (input.inviteCode) inviteId = await usableInviteId(ctx, input.inviteCode).catch(() => null);
+  if (inviteRequired(ctx) && !inviteId) throw forbidden("Beta の登録は招待リンクからだけ行えます");
+  const flow = await createFlow(ctx, { kind: "register", purpose: "signup", accountId: newId("acc"), inviteId });
+  return registrationOptions(ctx, { flowToken: flow.flowToken });
 }
 
 async function createFlow(
   ctx: Ctx,
-  f: { kind: "register" | "authenticate"; purpose: "signup" | "recover" | "add" | "login"; email?: string; accountId?: string; inviteId?: string | null; challenge?: string },
+  f: { kind: "register" | "authenticate"; purpose: "signup" | "add" | "login"; accountId?: string; inviteId?: string | null; challenge?: string },
 ) {
   const token = newSecret("flw");
   ctx.db
@@ -144,7 +68,6 @@ async function createFlow(
       idHash: await sha256(token),
       kind: f.kind,
       purpose: f.purpose,
-      email: f.email ?? null,
       accountId: f.accountId ?? null,
       inviteId: f.inviteId ?? null,
       challenge: f.challenge ?? null,
@@ -181,17 +104,17 @@ export function passkeysOf(ctx: Ctx, accountId: string) {
 }
 
 /**
- * Passkey を作るための options。新規・復旧は flow から、ログイン中の追加は（flow を作って）セッションのアカウントから。
+ * Passkey を作るための options。新規は flow から、ログイン中の追加は（flow を作って）セッションのアカウントから。
  * 返した flowToken を Cookie に入れ直す
  */
 export async function registrationOptions(ctx: Ctx, opts: { flowToken?: string; sessionAccountId?: string }) {
-  let flow: { purpose: "signup" | "recover" | "add"; accountId: string; email: string | null; inviteId: string | null };
+  let flow: { purpose: "signup" | "add"; accountId: string; inviteId: string | null };
   if (opts.sessionAccountId) {
-    flow = { purpose: "add", accountId: opts.sessionAccountId, email: null, inviteId: null };
+    flow = { purpose: "add", accountId: opts.sessionAccountId, inviteId: null };
   } else {
     const row = await readFlow(ctx, opts.flowToken, "register");
     if (row.purpose === "login" || !row.accountId) throw unauthorized();
-    flow = { purpose: row.purpose, accountId: row.accountId, email: row.email, inviteId: row.inviteId };
+    flow = { purpose: row.purpose, accountId: row.accountId, inviteId: row.inviteId };
     await deleteFlow(ctx, opts.flowToken!);
   }
   const existing = passkeysOf(ctx, flow.accountId);
@@ -199,16 +122,20 @@ export async function registrationOptions(ctx: Ctx, opts: { flowToken?: string; 
   const options = await generateRegistrationOptions({
     rpName: rp(ctx).rpName,
     rpID: rp(ctx).rpID,
-    userName: flow.email ?? personOfAccount(ctx, flow.accountId)?.displayName ?? "Souieba",
+    // パスワード管理アプリの一覧に出る名前。メールアドレスは持たないので、表示名（なければ Souieba）にする
+    userName: personOfAccount(ctx, flow.accountId)?.displayName ?? "Souieba",
     userID: new TextEncoder().encode(flow.accountId),
     attestationType: "none",
     excludeCredentials: existing.map((p) => ({ id: p.id, transports: JSON.parse(p.transports) as string[] })),
     authenticatorSelection: { residentKey: "required", userVerification: "required" },
+    // この端末の Passkey（Mac の Touch ID・iCloud キーチェーン、Windows Hello など）を先に勧める。
+    // 指定しないと、ブラウザによっては「スマートフォン（QR コード）」やセキュリティキーの選択が先に出て、Touch ID が見つけにくい。
+    // ヒントなので、利用者はほかの種類も選べる
+    preferredAuthenticatorType: "localDevice",
   });
   const next = await createFlow(ctx, {
     kind: "register",
     purpose: flow.purpose,
-    email: flow.email ?? undefined,
     accountId: flow.accountId,
     inviteId: flow.inviteId,
     challenge: options.challenge,
@@ -217,7 +144,7 @@ export async function registrationOptions(ctx: Ctx, opts: { flowToken?: string; 
 }
 
 /**
- * Passkey の登録を確かめる。新規なら同時にアカウントを作る（表示名が要る）。成功したらログインしたアカウントを返す
+ * Passkey の登録を確かめる。新規なら同時にアカウントを作る（表示名は任意）。成功したらログインしたアカウントを返す
  */
 export async function verifyRegistration(
   ctx: Ctx,
@@ -249,16 +176,16 @@ export async function verifyRegistration(
   const accountId = flow.accountId;
   let personId: string;
   if (flow.purpose === "signup") {
-    if (!flow.email) throw unauthorized();
-    if (ctx.config.registration === "closed") throw forbidden("現在、新規登録を受け付けていません");
-    if (inviteRequired(ctx, flow.email) && (!flow.inviteId || !isInviteUsable(ctx, flow.inviteId))) {
+    checkRegistrationOpen(ctx);
+    if (inviteRequired(ctx) && (!flow.inviteId || !isInviteUsable(ctx, flow.inviteId))) {
       throw forbidden("招待リンクが使えなくなりました。招待した人に新しいリンクを頼んでください");
     }
-    const name = checkName(input.displayName ?? "");
+    const raw = input.displayName?.trim() ? input.displayName : DEFAULT_DISPLAY_NAME;
+    const name = checkName(raw);
     if (!name.ok) throw badRequest("invalid_display_name", "表示名を確かめてください");
     // WebAuthn の userID に使った ID でアカウントを作る
     // 招待が要るときは、登録で招待を1回分使う（招待を受け入れずに登録だけを繰り返せないように）
-    personId = createAccount(ctx, flow.email, name.text, flow.accountId, flow.inviteId && inviteRequired(ctx, flow.email) ? flow.inviteId : null).personId;
+    personId = createAccount(ctx, name.text, flow.accountId, flow.inviteId && inviteRequired(ctx) ? flow.inviteId : null).personId;
   } else {
     const account = activeAccount(ctx, accountId);
     const person = account ? personOfAccount(ctx, accountId) : undefined;
@@ -279,12 +206,6 @@ export async function verifyRegistration(
       createdAt: ctx.now.toISOString(),
     })
     .run();
-  if (flow.purpose === "recover") {
-    // 復旧は「Passkey を失くした（または盗まれた）」とき。ほかの Passkey とログイン中のセッションを無効にする
-    ctx.db.delete(passkeys).where(and(eq(passkeys.accountId, accountId), ne(passkeys.id, info.credential.id))).run();
-    ctx.db.delete(webSessions).where(eq(webSessions.accountId, accountId)).run();
-    endAgentSessions(ctx, accountId);
-  }
   audit(ctx, { actorId: personId, action: `passkey.register`, target: accountId, reason: flow.purpose });
   return { accountId, personId, purpose: flow.purpose };
 }

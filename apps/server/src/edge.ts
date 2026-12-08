@@ -49,5 +49,5 @@ export function clientIp(req: Request): string {
 /** 総当たりの対象になる経路（メール確認・Passkey・招待・OAuth）。入口で別に厳しく数える */
 export function isAuthPath(req: Request): boolean {
   const path = getPath(req);
-  return req.method === "POST" && (path.startsWith("/api/email/") || path.startsWith("/api/passkey/") || path.startsWith("/api/invites/") || path.startsWith("/oauth/"));
+  return req.method === "POST" && (path.startsWith("/api/passkey/") || path.startsWith("/api/invites/") || path.startsWith("/oauth/"));
 }

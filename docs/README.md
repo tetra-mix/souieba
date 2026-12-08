@@ -14,7 +14,7 @@
 
 | ファイル | 領域 |
 |---|---|
-| [auth.md](design/auth.md) | 登録・Passkey・メールの確認コード・Web のセッション・OAuth 認可サーバ |
+| [auth.md](design/auth.md) | 登録・Passkey・Web のセッション・OAuth 認可サーバ |
 | [mcp.md](design/mcp.md) | Remote MCP（セッション・ツール・scope）、MCP Apps、MCP Events |
 | [sharing.md](design/sharing.md) | 共有設定、宛先の決め方、確認待ち、近況の配信と取得 |
 | [security.md](design/security.md) | 信頼境界、Safety Filter、入口の防御、保持と削除 |
