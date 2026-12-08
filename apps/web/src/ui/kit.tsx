@@ -6,6 +6,9 @@ import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { Button as BaseButton } from "@base-ui/react/button";
 import { Checkbox } from "@base-ui/react/checkbox";
 import { Field } from "@base-ui/react/field";
+import { Fieldset } from "@base-ui/react/fieldset";
+import { Radio } from "@base-ui/react/radio";
+import { RadioGroup } from "@base-ui/react/radio-group";
 import { Switch } from "@base-ui/react/switch";
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from "react";
 import { ApiError } from "../lib/api.ts";
@@ -118,6 +121,43 @@ export function SwitchField({ checked, onChange, label, description }: { checked
       >
         <Switch.Thumb className="size-5 rounded-full bg-muted transition-transform duration-150 data-[checked]:translate-x-5 data-[checked]:bg-on-primary" />
       </Switch.Root>
+    </Field.Root>
+  );
+}
+
+/** 1つを選ぶ選択肢。Fieldset の見出しがグループの名前になり、各選択肢はラベルで読まれる */
+export function RadioGroupField<T extends string>({
+  legend,
+  value,
+  onChange,
+  options,
+}: {
+  legend: string;
+  value: T;
+  onChange: (v: T) => void;
+  options: { value: T; label: string; description?: string }[];
+}) {
+  return (
+    <Field.Root>
+      <Fieldset.Root render={<RadioGroup value={value} onValueChange={(v) => onChange(v as T)} />} className="m-0 flex flex-col gap-1 border-0 p-0">
+        <Fieldset.Legend className="mb-1 text-[15px] font-semibold">{legend}</Fieldset.Legend>
+        {options.map((o) => (
+          <Field.Item key={o.value} className="py-1">
+            <Field.Label className="flex cursor-pointer items-start gap-3 text-[15px]">
+              <Radio.Root
+                value={o.value}
+                className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border-2 border-muted bg-surface data-[checked]:border-accent"
+              >
+                <Radio.Indicator className="size-3 rounded-full bg-accent" />
+              </Radio.Root>
+              <span className="flex flex-col">
+                {o.label}
+                {o.description && <span className="text-sm text-muted">{o.description}</span>}
+              </span>
+            </Field.Label>
+          </Field.Item>
+        ))}
+      </Fieldset.Root>
     </Field.Root>
   );
 }

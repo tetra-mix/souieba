@@ -27,13 +27,10 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
   const base = initialRules ?? view.rules;
   const [rules, setRules] = useState<ShareRules>(base);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [pendingResult, setPendingResult] = useState<Extract<SaveResult, { applied: false }> | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
   const { busy, error, run } = useAction();
   const dirty = !sameRules(rules, view.rules) || (initialRules !== undefined && !view.saved);
   const scope: SettingsScope = view.scope;
-  // 確認待ちは、ほかの場所（上の「確認待ち」・ブラウザ）で確定・取り消しされたら消す
-  const pending = pendingResult && snap.pending.some((p) => p.pendingId === pendingResult.pendingId) ? pendingResult : null;
 
   // 保存などで設定の revision が変わったら、読み直した設定を反映する。編集中（未保存）の内容は、ほかのカードの操作で消さない
   const seenRevision = useRef(view.revision);
@@ -62,7 +59,10 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
   }, [dirty, rules, scope, t]);
 
   const friends = snap.connections.filter((c) => c.status === "accepted");
-  const groupProjects = snap.groups.flatMap((g) => g.projects.filter((p) => p.joined).map((p) => ({ ...p, groupName: g.name })));
+  // ミュートしたチャンネルには自分も参加していないので届けられない。選んであるものだけ、外せるように出す
+  const channels = snap.groups.flatMap((g) =>
+    g.channels.filter((c) => !c.muted || rules.targets.groupProjects.includes(c.channelId)).map((c) => ({ ...c, groupName: g.name })),
+  );
   const everyone = useMemo(() => {
     const m = new Map<string, string>();
     for (const c of snap.connections) if (c.status === "accepted") m.set(c.personId, c.displayName);
@@ -72,8 +72,7 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
     return [...m];
   }, [snap.connections, snap.groups, snap.me.personId, view.effective.recipients]);
   const set = (patch: Partial<ShareRules>) => {
-    setSaved(false);
-    setPendingResult(null);
+    setSaved(null);
     setRules((r) => ({ ...r, ...patch }));
   };
   const setTargets = (patch: Partial<ShareRules["targets"]>) => set({ targets: { ...rules.targets, ...patch } });
@@ -87,12 +86,6 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
     addedRecipients: [],
     removedRecipients: [],
   };
-  const decide = (decision: "apply" | "cancel") =>
-    run(() => t.call("souieba_app_decide", { pendingId: pending!.pendingId, decision })).then((r) => {
-      if (r === undefined) return;
-      setPendingResult(null);
-      if (decision === "apply") setSaved(true);
-    });
 
   return (
     <Form
@@ -100,9 +93,7 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
       onSubmit={(e) => {
         e.preventDefault();
         void run(() => t.call<SaveResult>("souieba_app_save_settings", { scope, rules, baseRevision: view.revision })).then((r) => {
-          if (!r) return;
-          if (r.applied) setSaved(true);
-          else setPendingResult(r);
+          if (r) setSaved(r.summary);
         });
       }}
     >
@@ -117,8 +108,8 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
         <>
           <Fieldset.Root className="m-0 flex flex-col gap-1 border-0 p-0">
             <Fieldset.Legend className="mb-1 text-[15px] font-bold">届ける相手</Fieldset.Legend>
-            {friends.length === 0 && groupProjects.length === 0 && snap.groups.length === 0 && (
-              <p className="m-0 text-[15px] text-muted">まだ友だちもグループもいません。「友だち」から招待リンクを作れます。</p>
+            {friends.length === 0 && snap.groups.length === 0 && (
+              <p className="m-0 text-[15px] text-muted">まだフレンドもグループもいません。「フレンド」からユーザー名で追加できます。</p>
             )}
             {snap.groups.map((g) => (
               <CheckboxField
@@ -129,13 +120,13 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
                 description={`${g.members.length} 人`}
               />
             ))}
-            {groupProjects.map((p) => (
+            {channels.map((c) => (
               <CheckboxField
-                key={p.groupProjectId}
-                checked={rules.targets.groupProjects.includes(p.groupProjectId)}
-                onChange={(v) => setTargets({ groupProjects: toggle(rules.targets.groupProjects, p.groupProjectId, v) })}
-                label={`「${p.groupName}」のプロジェクト「${p.name}」の参加者`}
-                description={`${p.participantCount} 人`}
+                key={c.channelId}
+                checked={rules.targets.groupProjects.includes(c.channelId)}
+                onChange={(v) => setTargets({ groupProjects: toggle(rules.targets.groupProjects, c.channelId, v) })}
+                label={`${c.groupName} #${c.name}`}
+                description={c.muted ? "ミュート中なので届きません" : `${c.memberCount} 人`}
               />
             ))}
             {friends.map((f) => (
@@ -144,6 +135,7 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
                 checked={rules.targets.persons.includes(f.personId)}
                 onChange={(v) => setTargets({ persons: toggle(rules.targets.persons, f.personId, v) })}
                 label={f.displayName}
+                description={f.handle ? `@${f.handle}` : undefined}
               />
             ))}
           </Fieldset.Root>
@@ -183,32 +175,21 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
       <Outcome preview={shown} changed={dirty} />
 
       <ErrorNotice error={error} />
-      {saved && !dirty && <Notice tone="ok">保存しました。</Notice>}
-      {pending && (
-        <Notice tone="warn" title="共有を広げる変更です。内容を確かめて確定してください">
-          <p>{pending.summary}</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button busy={busy} onClick={() => void decide("apply")}>
-              確定する
-            </Button>
-            <Button variant="secondary" disabled={busy} onClick={() => void decide("cancel")}>
-              やめる
-            </Button>
-          </div>
+      {saved !== null && !dirty && (
+        <Notice tone="ok" title="保存しました。">
+          <p>{saved}</p>
         </Notice>
       )}
-      {!pending && (
-        <div className="flex flex-wrap gap-3">
-          <Button type="submit" busy={busy} busyLabel="保存しています…" disabled={!dirty}>
-            {preview?.expands ? "確認へ進む" : "保存"}
+      <div className="flex flex-wrap gap-3">
+        <Button type="submit" busy={busy} busyLabel="保存しています…" disabled={!dirty}>
+          保存
+        </Button>
+        {dirty && (
+          <Button type="button" variant="ghost" onClick={() => setRules(base)}>
+            元に戻す
           </Button>
-          {dirty && (
-            <Button type="button" variant="ghost" onClick={() => setRules(base)}>
-              元に戻す
-            </Button>
-          )}
-        </div>
-      )}
+        )}
+      </div>
     </Form>
   );
 }
@@ -220,7 +201,7 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
 function Outcome({ preview, changed }: { preview: Preview; changed: boolean }) {
   const names = (xs: { displayName: string }[]) => (xs.length ? xs.map((x) => x.displayName).join("、") : "なし");
   const summary = changed
-    ? `保存すると ${preview.recipients.length} 人に届きます${preview.addedRecipients.length ? `（新しく ${preview.addedRecipients.length} 人）` : ""}${preview.expands ? "。共有を広げる変更です" : ""}`
+    ? `保存すると ${preview.recipients.length} 人に届きます${preview.addedRecipients.length ? `（新しく ${preview.addedRecipients.length} 人）` : ""}`
     : "";
   return (
     <div className="rounded-lg bg-subtle px-4 py-3 text-[15px]">
@@ -255,7 +236,7 @@ function Outcome({ preview, changed }: { preview: Preview; changed: boolean }) {
       {preview.unreachable.length > 0 && (
         <p className="m-0 mt-2 text-sm text-muted">選んだ相手のうち {preview.unreachable.length} 件は、いまはつながっていないため届きません。</p>
       )}
-      {changed && preview.expands && <p className="m-0 mt-2 text-sm font-semibold text-warn">共有を広げる変更なので、保存のあとで確定が必要です。</p>}
+      {changed && preview.expands && <p className="m-0 mt-2 text-sm text-muted">共有が広がる変更です。保存するとすぐ届くようになるので、届く人を確かめてください。</p>}
     </div>
   );
 }

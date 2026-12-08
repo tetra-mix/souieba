@@ -3,7 +3,7 @@ import { useState } from "react";
 import { type Me, api } from "../lib/api.ts";
 import { addPasskey } from "../lib/passkey.ts";
 import { navigate } from "../lib/router.ts";
-import { Badge, Button, Card, ConfirmButton, ErrorNotice, Notice, PageTitle, TextField, formatDate } from "../ui/kit.tsx";
+import { Badge, Button, Card, ConfirmButton, ErrorNotice, Notice, PageTitle, RadioGroupField, SwitchField, TextField, formatDate } from "../ui/kit.tsx";
 
 export function Account({ me, reload }: { me: Me; reload: () => Promise<void> }) {
   return (
@@ -12,7 +12,7 @@ export function Account({ me, reload }: { me: Me; reload: () => Promise<void> })
       <div className="flex flex-col gap-6">
         {me.displayName === "名前未設定" && (
           <Notice title="表示名を決めてください">
-            <p>友だちの AI には、あなたの近況の差出人としてこの名前が見えます。下の「プロフィール」から変えられます。</p>
+            <p>フレンドの AI には、あなたの近況の差出人としてこの名前が見えます。下の「プロフィール」から変えられます。</p>
           </Notice>
         )}
         <ConnectCard mcpUrl={me.mcpUrl} hasHosts={me.agentConnections.length > 0} />
@@ -60,11 +60,34 @@ function ConnectCard({ mcpUrl, hasHosts }: { mcpUrl: string; hasHosts: boolean }
   );
 }
 
+type FriendRequests = Me["friendRequests"];
+const FRIEND_REQUEST_OPTIONS: { value: FriendRequests; label: string }[] = [
+  { value: "everyone", label: "全員" },
+  { value: "groups", label: "同じグループのメンバーだけ" },
+  { value: "nobody", label: "受けない" },
+];
+/** 入力のユーザー名から先頭の @ と前後の空白を外す（大文字・小文字はサーバでそろえる） */
+const bareHandle = (h: string) => h.trim().replace(/^@/, "");
+
 function ProfileCard({ me, reload }: { me: Me; reload: () => Promise<void> }) {
   const [name, setName] = useState(me.displayName);
+  const [handle, setHandle] = useState(me.handle ?? "");
+  const [discoverable, setDiscoverable] = useState(me.discoverable);
+  const [friendRequests, setFriendRequests] = useState<FriendRequests>(me.friendRequests);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [saved, setSaved] = useState(false);
+  // 変えた項目だけ送る
+  const patch: Partial<Pick<Me, "displayName" | "handle" | "discoverable" | "friendRequests">> = {};
+  if (name.trim() !== me.displayName) patch.displayName = name.trim();
+  if (bareHandle(handle) !== (me.handle ?? "")) patch.handle = bareHandle(handle);
+  if (discoverable !== me.discoverable) patch.discoverable = discoverable;
+  if (friendRequests !== me.friendRequests) patch.friendRequests = friendRequests;
+  const changed = Object.keys(patch).length > 0;
+  const edit = <T,>(set: (v: T) => void) => (v: T) => {
+    set(v);
+    setSaved(false);
+  };
   return (
     <Card labelledBy="profile-h">
       <h2 id="profile-h" className="m-0 mb-4 text-lg font-bold">
@@ -78,7 +101,10 @@ function ProfileCard({ me, reload }: { me: Me; reload: () => Promise<void> }) {
           setError(null);
           setSaved(false);
           try {
-            await api("PATCH", "/api/me", { displayName: name.trim() });
+            const p = await api<Pick<Me, "displayName" | "handle" | "discoverable" | "friendRequests">>("PATCH", "/api/me", patch);
+            // サーバでそろえた形（小文字など）に合わせる
+            setName(p.displayName);
+            setHandle(p.handle ?? "");
             await reload();
             setSaved(true);
           } catch (err) {
@@ -94,13 +120,36 @@ function ProfileCard({ me, reload }: { me: Me; reload: () => Promise<void> }) {
           maxLength={40}
           required
           autoComplete="nickname"
-          onChange={(e) => setName(e.currentTarget.value)}
-          description="友だちの AI に、近況の差出人として見える名前です。"
+          onChange={(e) => edit(setName)(e.currentTarget.value)}
+          description="フレンドの AI に、近況の差出人として見える名前です。"
         />
+        <TextField
+          label="ユーザー名"
+          value={handle}
+          maxLength={64}
+          required
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="username"
+          onChange={(e) => edit(setHandle)(e.currentTarget.value)}
+          description={
+            <>
+              フレンドがあなたを追加するときに使う名前です（いまは {me.handle ? `@${me.handle}` : "未設定"}）。小文字の英字・数字・_・. の 3〜32 文字で、ほかの人と重ならないものにしてください。
+            </>
+          }
+        />
+        <SwitchField
+          checked={discoverable}
+          onChange={edit(setDiscoverable)}
+          label="ユーザー名で検索したときに見つかる"
+          description="オフにすると、ユーザー名を入れてもあなたは見つからず、フレンド申請も届きません。"
+        />
+        <RadioGroupField legend="フレンド申請を受ける相手" value={friendRequests} onChange={edit(setFriendRequests)} options={FRIEND_REQUEST_OPTIONS} />
         <ErrorNotice error={error} />
         {saved && <Notice tone="ok">保存しました。</Notice>}
         <div>
-          <Button type="submit" busy={busy} busyLabel="保存しています…" disabled={!name.trim() || name.trim() === me.displayName}>
+          <Button type="submit" busy={busy} busyLabel="保存しています…" disabled={!changed || !name.trim() || !bareHandle(handle)}>
             保存
           </Button>
         </div>
@@ -229,7 +278,7 @@ function DataCard({ me }: { me: Me }) {
             title="アカウントを削除しますか"
             description={
               <p>
-                プロフィール・Passkey・友だち・グループの参加・送った近況・AI ホストの接続をすべて削除します。この操作は取り消せません。
+                プロフィール・Passkey・フレンド・グループの参加・送った近況・AI ホストの接続をすべて削除します。この操作は取り消せません。
               </p>
             }
             confirmLabel="削除する"
