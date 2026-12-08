@@ -209,7 +209,8 @@ export function createApp(deps: AppDeps) {
       });
       if (!out) return c.body(null, 202);
       if (out.sessionId) c.header("Mcp-Session-Id", out.sessionId);
-      return c.json(out.body as object);
+      // 新しい作法（2026-07-28）では、_meta の不足・未対応の版は HTTP 400 で返す
+      return c.json(out.body as object, out.status === 400 ? 400 : 200);
     } catch (e) {
       if (e instanceof ApiError && e.code === "insufficient_scope") {
         c.header("WWW-Authenticate", wwwAuthenticate(ctx, { error: "insufficient_scope", scope: String(e.details?.scope ?? "") }));

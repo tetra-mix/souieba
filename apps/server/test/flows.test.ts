@@ -229,6 +229,44 @@ describe("OAuth と Remote MCP", () => {
     expect((await host.rpc("skills/get", { uri: "skill://nope/SKILL.md" })).body.error.code).toBe(-32602);
   });
 
+  it("新しい作法（2026-07-28）でも、server/discover と要求ごとの _meta で使え、Skill を配る", async () => {
+    const h = harness();
+    const a = await h.signup("あおい");
+    const host = await h.connectHost(a, { ui: false });
+    const meta = (caps: object = {}) => ({
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "claude-code", version: "2.1.337" },
+      "io.modelcontextprotocol/clientCapabilities": caps,
+    });
+    const d = await host.rpc("server/discover", { _meta: meta() });
+    expect(d.status).toBe(200);
+    expect(d.body.result).toMatchObject({ resultType: "complete", cacheScope: "public" });
+    expect(d.body.result.supportedVersions).toEqual(expect.arrayContaining(["2026-07-28", "2025-11-25"]));
+    expect(d.body.result.capabilities.extensions).toHaveProperty("io.modelcontextprotocol/skills");
+    expect(d.body.result._meta["io.modelcontextprotocol/serverInfo"].name).toBe("souieba");
+
+    // セッションなしで、要求ごとの _meta だけで使える
+    const list = await host.rpc("skills/list", { _meta: meta() }, { "mcp-session-id": "" });
+    expect(list.body.result.skills[0].uri).toBe("skill://souieba/SKILL.md");
+    expect(list.headers.get("mcp-session-id")).toBeNull();
+    const tools = await host.rpc("tools/list", { _meta: meta() });
+    expect(tools.body.result.resultType).toBe("complete");
+    const names = tools.body.result.tools.map((t: any) => t.name);
+    expect(names.some((n: string) => n.startsWith("souieba_app_"))).toBe(false);
+    // MCP Apps に対応すると _meta で言えば、設定画面専用のツールも出る
+    const withUi = await host.rpc("tools/list", { _meta: meta({ extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } }) });
+    expect(withUi.body.result.tools.some((t: any) => t.name.startsWith("souieba_app_"))).toBe(true);
+    const call = await host.rpc("tools/call", { name: "souieba_context_get", arguments: {}, _meta: meta() });
+    expect(call.body.result.structuredContent.ok).toBe(true);
+
+    // _meta が足りない・知らない版は 400
+    const bad = await host.rpc("server/discover", { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } });
+    expect([bad.status, bad.body.error.code]).toEqual([400, -32602]);
+    const old = await host.rpc("server/discover", { _meta: { ...meta(), "io.modelcontextprotocol/protocolVersion": "1900-01-01" } });
+    expect([old.status, old.body.error.code]).toEqual([400, -32022]);
+    expect(old.body.error.data.supported).toContain("2026-07-28");
+  });
+
   it("トークンなし・不正なトークンには 401 と resource_metadata を返す", async () => {
     const h = harness();
     const r = await h.app.request("https://souieba.test/mcp", { method: "POST", headers: { authorization: "Bearer sat_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }, body: "{}" });

@@ -3,8 +3,9 @@
 ## トランスポート
 
 - `POST /mcp` だけ（GET・DELETE は 405）。1回の POST に JSON-RPC のメッセージ1つ。応答は JSON（SSE は使わない）。
-- 対応する版は `2025-11-25`・`2025-06-18`・`2025-03-26`。
-- サーバは状態を持たない。`initialize` で `Mcp-Session-Id` に署名付きの値（`mcs1.<payload>.<hmac>`、中身はホストが MCP Apps に対応するか・接続 ID・版）を返し、以後の要求でそれを確かめる。
+- 対応する版は `2026-07-28`・`2025-11-25`・`2025-06-18`・`2025-03-26`。
+- `2026-07-28` は initialize がなく、要求ごとに `_meta` で版（`io.modelcontextprotocol/protocolVersion`）とクライアントの能力（`clientCapabilities`）を受け取る。`server/discover` で対応する版と能力を返し、結果には `resultType` と `_meta` の `serverInfo` を付ける。`_meta` が足りなければ 400（-32602）、知らない版は 400（-32022）。MCP Apps に対応しているかは、要求ごとの能力で決める。Claude Code（2.1.337）はこの版で `server/discover` から始める。
+- `2025-11-25` までは、`initialize` で `Mcp-Session-Id` に署名付きの値（`mcs1.<payload>.<hmac>`、中身はホストが MCP Apps に対応するか・接続 ID・版）を返し、以後の要求でそれを確かめる。
 
 ## ツール
 
