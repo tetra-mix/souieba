@@ -193,6 +193,32 @@ describe("OAuth と Remote MCP", () => {
     expect((await check("https://evil.example.com/callback")).status).toBe(400);
   });
 
+  it("既定が private_key_jwt でも none に対応する Client ID Metadata Document（ChatGPT）は受け入れ、none に対応しないものは断る", async () => {
+    const chatgpt = "https://chatgpt.example.com/oauth/client.json";
+    const jwtOnly = "https://jwt.example.com/oauth/client.json";
+    const redirect_uri = "https://chatgpt.example.com/connector_platform_oauth_redirect";
+    const h = harness({
+      fetcher: async (req) => {
+        const supported = req.url === chatgpt ? ["none", "private_key_jwt"] : ["private_key_jwt"];
+        return Response.json({
+          client_id: req.url,
+          client_name: "ChatGPT",
+          redirect_uris: [redirect_uri],
+          token_endpoint_auth_method: "private_key_jwt",
+          token_endpoint_auth_methods_supported: supported,
+          jwks_uri: "https://chatgpt.example.com/oauth/jwks.json",
+        });
+      },
+    });
+    const a = await h.signup("あおい");
+    const check = (client_id: string) =>
+      a.api("POST", "/api/oauth/check", {
+        params: { response_type: "code", client_id, redirect_uri, code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", code_challenge_method: "S256" },
+      });
+    expect((await check(chatgpt)).status).toBe(200);
+    expect((await check(jwtOnly)).status).toBe(400);
+  });
+
   it("Skills extension で、やりたいことごとの Skill（setup・share・news・friends・groups・review）を配る", async () => {
     const h = harness();
     const a = await h.signup("あおい");
