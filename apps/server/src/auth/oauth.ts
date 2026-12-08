@@ -83,6 +83,31 @@ export function authorizationServerMetadata(ctx: Ctx) {
 
 // ---- クライアント ----
 
+const LOOPBACK_HOSTS = ["127.0.0.1", "[::1]", "localhost"];
+
+/**
+ * 認可要求の redirect_uri が、登録したものと合うか。ループバックの http（http://localhost/callback など）は、
+ * ポートを省いて登録しておけば、どのポートでも受ける（RFC 8252 7.3。手元のアプリは空いているポートで待ち受けるため）
+ */
+function redirectUriMatches(registered: string[], requested: string): boolean {
+  if (registered.includes(requested)) return true;
+  let req: URL;
+  try {
+    req = new URL(requested);
+  } catch {
+    return false;
+  }
+  if (req.protocol !== "http:" || !LOOPBACK_HOSTS.includes(req.hostname)) return false;
+  return registered.some((r) => {
+    try {
+      const u = new URL(r);
+      return u.protocol === "http:" && LOOPBACK_HOSTS.includes(u.hostname) && u.port === "" && u.hostname === req.hostname && u.pathname === req.pathname && u.search === req.search;
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** リダイレクト先。https、または手元のアプリ用のループバック（http://127.0.0.1 など） */
 function validRedirectUri(raw: string): boolean {
   let u: URL;
@@ -93,7 +118,7 @@ function validRedirectUri(raw: string): boolean {
   }
   if (u.hash || u.username || u.password) return false;
   if (u.protocol === "https:") return true;
-  if (u.protocol === "http:") return ["127.0.0.1", "[::1]", "localhost"].includes(u.hostname);
+  if (u.protocol === "http:") return LOOPBACK_HOSTS.includes(u.hostname);
   return false;
 }
 
@@ -196,7 +221,8 @@ export async function getClient(ctx: Ctx, clientId: string, fetcher: typeof fetc
   if (!isCimdId(clientId)) return null;
   let doc: z.infer<typeof CimdSchema>;
   try {
-    const res = await fetcher(clientId, { redirect: "error", headers: { accept: "application/json" }, signal: AbortSignal.timeout(5000) });
+    // Workers は redirect: "error" に対応していないので "manual" にする。リダイレクト（3xx）は ok にならず、下で断る
+    const res = await fetcher(clientId, { redirect: "manual", headers: { accept: "application/json" }, signal: AbortSignal.timeout(5000) });
     if (!res.ok || !res.body) return null;
     const text = await readLimited(res, CIMD_MAX_BYTES);
     if (text === null) return null;
@@ -255,7 +281,7 @@ export async function checkAuthorize(ctx: Ctx, p: AuthorizeParams, fetcher: type
   if (!p.client_id) throw new OAuthError("invalid_request", "client_id がありません");
   const client = await getClient(ctx, p.client_id, fetcher);
   if (!client) throw new OAuthError("invalid_client", "AI ホスト（クライアント）を確認できませんでした");
-  if (!p.redirect_uri || !client.redirectUris.includes(p.redirect_uri)) throw new OAuthError("invalid_request", "redirect_uri が登録と違います");
+  if (!p.redirect_uri || !redirectUriMatches(client.redirectUris, p.redirect_uri)) throw new OAuthError("invalid_request", "redirect_uri が登録と違います");
   const fail = (error: string, description: string) => ({ ok: false as const, redirect: errorRedirect(ctx, p, error, description) });
   if (p.response_type !== "code") return fail("unsupported_response_type", "response_type は code だけです");
   if (!p.code_challenge || p.code_challenge_method !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(p.code_challenge)) {

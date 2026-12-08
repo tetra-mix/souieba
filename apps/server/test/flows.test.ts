@@ -165,6 +165,29 @@ describe("OAuth と Remote MCP", () => {
     expect(get.data.context).toBeNull();
   });
 
+  it("Client ID Metadata Document のホスト（Claude Code など）を、ループバックの別ポートの redirect_uri でも認可できる", async () => {
+    const clientId = "https://host.example.com/client-metadata";
+    const seen: RequestInit[] = [];
+    const h = harness({
+      fetcher: async (req) => {
+        seen.push({ redirect: req.redirect });
+        return Response.json({ client_id: clientId, client_name: "Loopback Host", redirect_uris: ["http://localhost/callback"], token_endpoint_auth_method: "none" });
+      },
+    });
+    const a = await h.signup("a@example.com", "あおい");
+    const check = (redirect_uri: string) =>
+      a.api("POST", "/api/oauth/check", {
+        params: { response_type: "code", client_id: clientId, redirect_uri, code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", code_challenge_method: "S256" },
+      });
+    expect((await check("http://localhost:54321/callback")).status).toBe(200);
+    // Workers は redirect: "error" を受け付けない。リダイレクトは自分で断る
+    expect(seen[0]?.redirect).toBe("manual");
+    // パスやホストが違うもの、ポートまで登録されていないもの以外は通さない
+    expect((await check("http://localhost:54321/other")).status).toBe(400);
+    expect((await check("http://127.0.0.1:54321/callback")).status).toBe(400);
+    expect((await check("https://evil.example.com/callback")).status).toBe(400);
+  });
+
   it("トークンなし・不正なトークンには 401 と resource_metadata を返す", async () => {
     const h = harness();
     const r = await h.app.request("https://souieba.test/mcp", { method: "POST", headers: { authorization: "Bearer sat_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }, body: "{}" });
