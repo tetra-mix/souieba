@@ -81,8 +81,14 @@ function resolvePerson(t: ToolCtx, ref: string): string {
     .from(persons)
     .where(and(eq(persons.handle, h), isNull(persons.deletedAt)))
     .get();
-  if (p && (getConnection(t, me, p.id) || sharesActiveGroup(t, me, p.id))) return p.id;
+  if (p && (knows(t, me, p.id) || sharesActiveGroup(t, me, p.id))) return p.id;
   throw notFound(`@${h}`);
+}
+
+/** 検索で見つからない設定の人でも、ユーザー名で指定できる相手か（フレンド・申請中・自分がブロックした人） */
+function knows(t: ToolCtx, me: string, other: string): boolean {
+  const c = getConnection(t, me, other);
+  return !!c && (c.status === "accepted" || c.status === "pending" || (c.status === "blocked" && c.blockedBy === me));
 }
 
 /** 参加中のグループの名前 */
@@ -389,7 +395,10 @@ export const TOOLS: ToolDef[] = [
       const p = findByHandle(t, a.handle);
       if (!p || p.id === t.principal.personId) return { data: { person: null }, text: `@${normalizeHandle(a.handle)} は見つかりませんでした。` };
       const c = getConnection(t, t.principal.personId, p.id);
-      return { data: { person: { personId: p.id, handle: p.handle, displayName: p.displayName, friendStatus: c?.status === "blocked" ? "blocked" : (c?.status ?? "none") } } };
+      // listConnections と同じく、断られたこと・相手にブロックされたことは見せない（自分がブロックしたときだけ blocked）
+      const visible = c && (c.status === "accepted" || c.status === "pending" || (c.status === "blocked" && c.blockedBy === t.principal.personId));
+      const friendStatus = visible ? c.status : "none";
+      return { data: { person: { personId: p.id, handle: p.handle, displayName: p.displayName, friendStatus } } };
     },
   },
   {

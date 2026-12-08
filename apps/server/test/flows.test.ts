@@ -711,6 +711,10 @@ describe("フレンドとグループ（Discord 型）", () => {
     await hostB.tool("souieba_profile_update", { friendRequests: "everyone" });
     await hostB.tool("souieba_friend_respond", { personId: a.personId, response: "block" });
     expect((await hostA.tool("souieba_friend_request", { handle: "bunta" })).error.code).toBe("forbidden");
+    // ブロックされたことは、探しても分からない。ブロックした側には分かる
+    expect((await hostA.tool("souieba_people_find", { handle: "bunta" })).data.person.friendStatus).toBe("none");
+    await hostA.tool("souieba_profile_update", { handle: "aoi" });
+    expect((await hostB.tool("souieba_people_find", { handle: "aoi" })).data.person.friendStatus).toBe("blocked");
     expect((await hostB.tool("souieba_friend_respond", { personId: a.personId, response: "unblock" })).data.status).toBe("revoked");
     expect((await hostA.tool("souieba_friend_request", { handle: "bunta" })).data.status).toBe("pending");
   });
@@ -762,6 +766,20 @@ describe("フレンドとグループ（Discord 型）", () => {
     await hostA.tool("souieba_group_manage", { action: "set_role", groupId: g.groupId, person: b.personId, role: "owner" });
     const roles = (await hostA.tool("souieba_connections_list")).data.groups[0].members.map((m: any) => [m.displayName, m.role]);
     expect(roles).toEqual(expect.arrayContaining([["あおい", "admin"], ["ぶんた", "owner"]]));
+  });
+
+  it("外されたメンバーはリンクでは戻れず、オーナー・管理者が名指しで招待したときだけ戻れる", async () => {
+    const h = harness();
+    const { a, b, hostA, hostB } = await pair(h);
+    const g = (await hostA.tool("souieba_group_manage", { action: "create", name: "サークル" })).data;
+    const code = new URL((await hostA.tool("souieba_group_invite", { groupId: g.groupId })).data.url).hash.slice(1);
+    expect((await b.api("POST", "/api/invites/accept", { code })).status).toBe(200);
+    expect((await hostA.tool("souieba_group_manage", { action: "remove_member", groupId: g.groupId, person: b.personId })).ok).toBe(true);
+    expect((await b.api("POST", "/api/invites/accept", { code })).status).toBe(403);
+    expect((await hostA.tool("souieba_group_invite", { groupId: g.groupId, friend: b.personId })).ok).toBe(true);
+    const inv = (await hostB.tool("souieba_connections_list")).data.groupInvites[0];
+    expect((await hostB.tool("souieba_group_invite_respond", { inviteId: inv.inviteId, accept: true })).data.joined).toBe(true);
+    expect((await hostB.tool("souieba_connections_list")).data.groups.map((x: any) => x.name)).toEqual(["サークル"]);
   });
 
   it("グループを抜けて招待で戻ると、ミュートは外れる", async () => {
