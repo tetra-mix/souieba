@@ -1,13 +1,14 @@
 /**
  * Remote MCP（Streamable HTTP）。サーバに状態を持たないモードで、POST 1回に JSON-RPC のメッセージ1つを受け、JSON で返す。
  * 初期化の結果（MCP Apps に対応しているか・どの AI ホスト接続か）は、署名した Mcp-Session-Id に入れて返し、以降の要求で確かめる。
- * ツール・リソース・Events（events/list・subscribe・unsubscribe）をここで捌く。
+ * ツール・リソース・Skills（skills/list・skills/get）・Events（events/list・subscribe・unsubscribe）をここで捌く。
  */
 import { z } from "zod";
 import { SecretBox, b64url, fromB64url, hmacSha256, timingSafeEqual } from "../lib/crypto.ts";
 import { ApiError, insufficientScope } from "../errors.ts";
 import type { Ctx, Principal } from "../services/context.ts";
 import { CallbackEndpointError, EVENT_DEFINITIONS, type Fetcher, subscribe, unsubscribe } from "../services/events.ts";
+import { SKILLS_EXTENSION, getSkill, listSkills, readSkillFile, skillResources } from "./skills.ts";
 import { SETTINGS_RESOURCE_URI, TOOL_MAP, requireScope, toolList } from "./tools.ts";
 
 export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -124,7 +125,7 @@ export async function handleMcpMessage(
       sessionId,
       body: rpcResult(id, {
         protocolVersion: pv,
-        capabilities: { tools: { listChanged: false }, resources: { listChanged: false }, events: {}, extensions: { [UI_EXTENSION]: {} } },
+        capabilities: { tools: { listChanged: false }, resources: { listChanged: false }, events: {}, extensions: { [UI_EXTENSION]: {}, [SKILLS_EXTENSION]: {} } },
         serverInfo: { name: "souieba", title: "Souieba", version: deps.version, websiteUrl: "https://tetra-mix.github.io/souieba/" },
         instructions: SERVER_INSTRUCTIONS,
       }),
@@ -160,13 +161,18 @@ export async function handleMcpMessage(
     case "resources/list":
       return {
         body: rpcResult(id, {
-          resources: [{ uri: SETTINGS_RESOURCE_URI, name: "Souieba の設定", description: "共有先・プロジェクト・友だち・招待の設定画面", mimeType: UI_MIME }],
+          resources: [
+            { uri: SETTINGS_RESOURCE_URI, name: "Souieba の設定", description: "共有先・プロジェクト・友だち・招待の設定画面", mimeType: UI_MIME },
+            ...skillResources(),
+          ],
         }),
       };
     case "resources/templates/list":
       return { body: rpcResult(id, { resourceTemplates: [] }) };
     case "resources/read": {
       const uri = (msg.params as { uri?: unknown } | undefined)?.uri;
+      const skillFile = readSkillFile(uri);
+      if (skillFile) return { body: rpcResult(id, skillFile) };
       if (uri !== SETTINGS_RESOURCE_URI) return { body: rpcError(id, -32002, "Resource not found", { uri }) };
       return {
         body: rpcResult(id, {
@@ -181,6 +187,14 @@ export async function handleMcpMessage(
           ],
         }),
       };
+    }
+    // Skills extension（SEP-2640）。Souieba の使い方を Agent Skill として配る。読むだけなので scope は問わない
+    case "skills/list":
+      return { body: rpcResult(id, await listSkills()) };
+    case "skills/get": {
+      const skill = await getSkill((msg.params as { uri?: unknown } | undefined)?.uri);
+      if (!skill) return { body: rpcError(id, -32602, "Unknown skill") };
+      return { body: rpcResult(id, skill) };
     }
     case "events/list":
       requireScope(principal, "events:manage");

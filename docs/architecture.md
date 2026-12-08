@@ -21,7 +21,7 @@ AI ホスト（Claude・ChatGPT など）から使う、中央の Remote MCP サ
 
 ## 柱
 
-1. **MCP First**: 製品の入口は公開 HTTPS の Remote MCP（`/mcp`）だけ。CLI・stdio MCP・Agent Skills はない。
+1. **MCP First**: 製品の入口は公開 HTTPS の Remote MCP（`/mcp`）だけ。CLI・stdio MCP はない。使い方の Agent Skill も、手元に入れるのではなく MCP の Skills extension で配る。
 2. **宛先はプログラムが決める**: AI は近況の本文と分類を送るだけ。宛先は共有設定からサーバが決める（[sharing.md](design/sharing.md)）。
 3. **既定は共有しない。広げる変更は本人が確定する**: AI からの拡大は確認待ちになり、設定画面（Web か、AI ホストの中の MCP Apps の画面）で本人が確定する。設定画面専用のツールをモデルに見せないのはホストの役目（docs/design/sharing.md）。
 4. **Pull が契約、Push は最適化**: 未読は `souieba_context_get` で必ず取れる。Webhook は新着を早く知らせるだけ（[mcp.md](design/mcp.md)）。

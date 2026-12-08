@@ -195,6 +195,40 @@ describe("OAuth と Remote MCP", () => {
     expect((await check("https://evil.example.com/callback")).status).toBe(400);
   });
 
+  it("Skills extension で、使い方の Skill（skill://souieba/SKILL.md）を配る", async () => {
+    const h = harness();
+    const a = await h.signup("あおい");
+    const host = await h.connectHost(a, { ui: false });
+    const init = await host.rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "x", version: "1" } });
+    expect(init.body.result.capabilities.extensions).toHaveProperty("io.modelcontextprotocol/skills");
+    expect(init.body.result.capabilities.resources).toBeDefined();
+
+    const list = await host.rpc("skills/list", {});
+    expect(list.body.result).toMatchObject({ resultType: "complete", cacheScope: "public" });
+    const [skill] = list.body.result.skills;
+    expect(skill.uri).toBe("skill://souieba/SKILL.md");
+    // URI の最後の段と frontmatter の name が同じ
+    expect(skill.frontmatter.name).toBe("souieba");
+    expect(skill.frontmatter.description).toContain("Souieba");
+
+    // 目録の digest・size が、resources/read で返る中身と合う
+    const read = await host.rpc("resources/read", { uri: skill.uri });
+    const text = read.body.result.contents[0].text as string;
+    const { createHash } = await import("node:crypto");
+    expect(skill.resources).toEqual([{ uri: skill.uri, digest: `sha256:${createHash("sha256").update(text).digest("hex")}`, size: Buffer.byteLength(text) }]);
+    expect(text).toContain("souieba_context_get");
+    // 中身で案内するツールは、どれも実在する
+    const tools = (await host.rpc("tools/list")).body.result.tools.map((t: any) => t.name);
+    const named = [...text.matchAll(/`(souieba_[a-z_]+)`/g)].map((m) => m[1]);
+    expect(named.length).toBeGreaterThan(5);
+    for (const name of new Set(named)) expect(tools).toContain(name);
+
+    const res = await host.rpc("resources/list");
+    expect(res.body.result.resources.map((r: any) => r.uri)).toContain("skill://souieba/SKILL.md");
+    expect((await host.rpc("skills/get", { uri: skill.uri })).body.result.skill).toEqual(skill);
+    expect((await host.rpc("skills/get", { uri: "skill://nope/SKILL.md" })).body.error.code).toBe(-32602);
+  });
+
   it("トークンなし・不正なトークンには 401 と resource_metadata を返す", async () => {
     const h = harness();
     const r = await h.app.request("https://souieba.test/mcp", { method: "POST", headers: { authorization: "Bearer sat_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }, body: "{}" });

@@ -14,6 +14,13 @@
 - 結果は `structuredContent` に `{ ok, data, requestId }`、失敗は `{ ok: false, error: { code, message, retryable, requestId } }` と `isError: true`。
 - `souieba_app_*` は `_meta.ui.visibility` が `["app"]`。ホストが `initialize` で MCP Apps（`io.modelcontextprotocol/ui`）に対応すると言ったセッションにだけ一覧に出し、呼び出しも受け付ける。Web 画面（`/api/app/call`）からは、Passkey でログインした本人として app のツールだけを呼べる。
 
+## Skills（使い方の Agent Skill）
+
+- MCP の Skills extension（`io.modelcontextprotocol/skills`、SEP-2640）で、Skill `souieba`（`skill://souieba/SKILL.md`）を1つ配る。ツールの説明だけでは「いつ呼ぶか」（会話の区切りで近況を確かめる、節目に送る、先に会話を紐づける）が伝わりにくいため。
+- `initialize` の `capabilities.extensions` で宣言し、`skills/list`・`skills/get` で一覧と目録（SHA-256 の digest・バイト数）を返す。中身は `resources/read` で返し、`resources/list` にも並べる。読むだけなので scope は問わない。
+- 中身は `apps/server/src/mcp/skills.ts` に文字列で持つ（Workers にファイルシステムがないため）。案内するツール名が実在することはテストで確かめる。
+- Claude Code では `/<サーバの名前>:souieba` で呼べる（v2.1.331 以降、対話のセッションだけ。`claude -p` では読み込まれない）。
+
 ## MCP Apps（設定画面）
 
 - リソース `ui://souieba/settings.html`（`text/html;profile=mcp-app`）。`souieba_settings_open` の `_meta.ui.resourceUri` で示す。
@@ -35,4 +42,4 @@
 
 ## 関連するコード
 
-`apps/server/src/mcp/server.ts`・`tools.ts`、`apps/server/src/services/events.ts`、`apps/web/src/mcp-app/`
+`apps/server/src/mcp/server.ts`・`tools.ts`・`skills.ts`、`apps/server/src/services/events.ts`、`apps/web/src/mcp-app/`
