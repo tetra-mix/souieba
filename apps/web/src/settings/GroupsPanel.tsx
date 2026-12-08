@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Badge, Button, Card, CheckboxField, ConfirmButton, ErrorNotice } from "../ui/kit.tsx";
 import { useAction, useSettings } from "./context.tsx";
 import { InviteCard } from "./InviteCard.tsx";
-import { NameForm, WebOnlyButton, toggle } from "./shared.tsx";
+import { NameForm, toggle } from "./shared.tsx";
 import type { Classification, Snapshot } from "./types.ts";
 
 export function GroupsPanel() {
@@ -36,8 +36,6 @@ function GroupCard({ group }: { group: Snapshot["groups"][number] }) {
   const savedDenied = group.deniedClassifications.join(",");
   useEffect(() => setDenied(group.deniedClassifications), [savedDenied]);
   const policyChanged = !sameSet(denied, group.deniedClassifications);
-  // 届けない内容を減らすと、メンバー全員の共有が広がる（Web だけで保存できる）
-  const relaxing = group.deniedClassifications.some((c) => !denied.includes(c));
   return (
     <Card labelledBy={headingId}>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -75,14 +73,9 @@ function GroupCard({ group }: { group: Snapshot["groups"][number] }) {
             <span>
               {p.name} <span className="text-sm text-muted">参加 {p.participantCount} 人</span>
             </span>
-            {p.joined ? (
-              <Button variant="secondary" disabled={busy} onClick={() => call({ action: "leave_project", groupProjectId: p.groupProjectId })}>
-                抜ける
-              </Button>
-            ) : (
-              // 参加すると、このプロジェクト宛ての近況が自分にも届き、自分の設定の宛先にもなる
-              <WebOnlyButton variant="secondary" label="参加する" busy={busy} onWeb={() => void call({ action: "join_project", groupProjectId: p.groupProjectId })} />
-            )}
+            <Button variant="secondary" disabled={busy} onClick={() => call({ action: p.joined ? "leave_project" : "join_project", groupProjectId: p.groupProjectId })}>
+              {p.joined ? "抜ける" : "参加する"}
+            </Button>
           </li>
         ))}
       </ul>
@@ -109,13 +102,9 @@ function GroupCard({ group }: { group: Snapshot["groups"][number] }) {
             />
           ))}
           <div className="mt-2">
-            {relaxing ? (
-              <WebOnlyButton variant="secondary" label="方針を保存" busy={busy} onWeb={() => void call({ action: "set_policy", deniedClassifications: denied })} />
-            ) : (
-              <Button variant="secondary" busy={busy} disabled={!policyChanged} onClick={() => call({ action: "set_policy", deniedClassifications: denied })}>
-                方針を保存
-              </Button>
-            )}
+            <Button variant="secondary" busy={busy} disabled={!policyChanged} onClick={() => call({ action: "set_policy", deniedClassifications: denied })}>
+              方針を保存
+            </Button>
           </div>
         </Fieldset.Root>
       )}

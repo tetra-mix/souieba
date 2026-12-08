@@ -229,7 +229,7 @@ export function listPending(ctx: Ctx, me: string) {
     .filter((p) => p.expiresAt > ctx.now.toISOString());
 }
 
-/** 確認待ちを確定・取り消す。確定は Passkey でログインした Web からだけ（呼び出し側で確かめる） */
+/** 確認待ちを確定・取り消す。確定は設定画面（Web・MCP Apps）の本人の操作からだけ呼ぶ */
 export function decidePending(ctx: Ctx, me: string, pendingId: string, decision: "apply" | "cancel") {
   const row = ctx.db
     .select()

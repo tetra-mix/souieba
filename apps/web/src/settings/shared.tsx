@@ -2,7 +2,7 @@ import { Form } from "@base-ui/react/form";
 import { useState } from "react";
 import { ApiError } from "../lib/api.ts";
 import { Badge, Button, ErrorNotice, TextField } from "../ui/kit.tsx";
-import { useAction, useSettings } from "./context.tsx";
+import { useAction } from "./context.tsx";
 import type { ScopeView } from "./types.ts";
 
 export const toggle = <T extends string>(xs: T[], x: T, on: boolean): T[] => (on ? [...new Set([...xs, x])] : xs.filter((y) => y !== x));
@@ -61,26 +61,6 @@ export function NameForm({
       </Form>
       {!inField && <ErrorNotice error={error} />}
     </div>
-  );
-}
-
-/**
- * 共有を広げる操作のボタン。Web ではその場で行い、AI ホストの中（MCP Apps）ではブラウザの Souieba を開く。
- * サーバも Web 以外からの確定を断る（confirm_on_web）
- */
-export function WebOnlyButton({ label, webLabel, busy, onWeb, variant }: { label: string; webLabel?: string; busy?: boolean; onWeb: () => void; variant?: "primary" | "secondary" }) {
-  const { t, snap } = useSettings();
-  if (t.kind === "web") {
-    return (
-      <Button variant={variant} busy={busy} disabled={busy} onClick={onWeb}>
-        {label}
-      </Button>
-    );
-  }
-  return (
-    <Button variant={variant} onClick={() => t.openLink(snap.webUrl)}>
-      {webLabel ?? `ブラウザで${label}`}
-    </Button>
   );
 }
 

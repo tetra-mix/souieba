@@ -3,7 +3,7 @@ import { Form } from "@base-ui/react/form";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, CheckboxField, ErrorNotice, Notice, SwitchField } from "../ui/kit.tsx";
 import { useAction, useSettings } from "./context.tsx";
-import { WebOnlyButton, toggle } from "./shared.tsx";
+import { toggle } from "./shared.tsx";
 import type { Preview, SaveResult, ScopeView, SettingsScope, ShareRules } from "./types.ts";
 
 function normalize(r: ShareRules): ShareRules {
@@ -188,7 +188,9 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
         <Notice tone="warn" title="共有を広げる変更です。内容を確かめて確定してください">
           <p>{pending.summary}</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <WebOnlyButton label="確定する" busy={busy} onWeb={() => void decide("apply")} />
+            <Button busy={busy} onClick={() => void decide("apply")}>
+              確定する
+            </Button>
             <Button variant="secondary" disabled={busy} onClick={() => void decide("cancel")}>
               やめる
             </Button>

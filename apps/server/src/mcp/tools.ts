@@ -14,7 +14,6 @@ import { EVENT_DEFINITIONS } from "../services/events.ts";
 import {
   createGroup,
   createGroupProject,
-  deniedClassifications,
   leaveGroup,
   listMyGroups,
   removeMember,
@@ -24,7 +23,7 @@ import {
 import { createInvite, listInvites, revokeInvite } from "../services/invites.ts";
 import { displayNames, getPerson } from "../services/persons.ts";
 import { type Scope as SettingsScope, effectiveSettings, resolveRecipients } from "../services/policy.ts";
-import { CLASSIFICATIONS, CLASSIFICATION_LABELS, type Classification, ShareRulesSchema } from "../services/policy-types.ts";
+import { CLASSIFICATIONS, CLASSIFICATION_LABELS, ShareRulesSchema } from "../services/policy-types.ts";
 import { bindWork, createProject, deleteProject, findProjectByName, renameProject, requireProject, unbind } from "../services/projects.ts";
 import { computeChange, contextHistory, decidePending, describeScope, proposeConnectionAccept, saveSettings, settingsSnapshot } from "../services/settings.ts";
 
@@ -68,11 +67,9 @@ function settingsLink(t: ToolCtx) {
   return `${t.config.publicUrl}/settings`;
 }
 
-/** 共有を広げる操作は、Passkey でログインした Web からだけ受け付ける */
-function requireWeb(t: ToolCtx) {
-  if (t.principal.via !== "web") {
-    throw new ApiError(403, "confirm_on_web", `共有を広げる変更は、ブラウザで Souieba にログインして行ってください: ${settingsLink(t)}`);
-  }
+/** モデル用のツールからは行わせない、共有を広げる操作。主人が設定画面（AI ホストの中の画面か Web）で行う */
+function settingsOnly(t: ToolCtx): never {
+  throw new ApiError(403, "confirm_in_settings", `共有を広げる操作なので、主人に設定画面（AI ホストの中の画面か ${settingsLink(t)}）で行ってもらってください`);
 }
 
 /** 紐づけに適用される設定の要約（モデルに返す。宛先は表示名だけ） */
@@ -242,7 +239,7 @@ export const TOOLS: ToolDef[] = [
     name: "souieba_connection_respond",
     title: "接続の申し込みに応える",
     description:
-      "接続の申し込みを承認・拒否したり、相手をブロック・ブロック解除・接続解除したりします。承認は共有範囲を広げる操作なので、確認待ちになり、主人がブラウザで Souieba にログインして確定するまで適用されません。",
+      "接続の申し込みを承認・拒否したり、相手をブロック・ブロック解除・接続解除したりします。承認は共有範囲を広げる操作なので、確認待ちになり、主人が設定画面で確定するまで適用されません。ブロック解除は設定画面でだけ行えます。",
     input: z.strictObject({ personId: id("per"), response: z.enum(["accept", "reject", "block", "unblock", "remove"]) }),
     scope: "connections:write",
     visibility: ["model"],
@@ -251,10 +248,10 @@ export const TOOLS: ToolDef[] = [
       const me = t.principal.personId;
       if (a.response === "accept") {
         const p = proposeConnectionAccept(t, me, a.personId);
-        return { data: { status: "confirmation_required", ...p }, text: `確認待ちにしました。主人に ${settingsLink(t)} を開いて確定してもらってください（Passkey でのログインが要ります）。` };
+        return { data: { status: "confirmation_required", ...p }, text: `確認待ちにしました。主人に設定画面（AI ホストの中の画面か ${settingsLink(t)}）で確定してもらってください。` };
       }
-      // ブロック解除は、同じグループ経由で届く範囲を戻す操作なので Web だけ
-      if (a.response === "unblock") requireWeb(t);
+      // ブロック解除は、同じグループ経由で届く範囲を戻す操作なので、モデルからは行わせない
+      if (a.response === "unblock") settingsOnly(t);
       return { data: respondConnection(t, me, a.personId, a.response) };
     },
   },
@@ -277,7 +274,7 @@ export const TOOLS: ToolDef[] = [
     name: "souieba_policy_propose",
     title: "共有設定の変更を提案",
     description:
-      "共有設定の変更案を作ります。エージェントからの変更はすぐには適用されず、主人がブラウザで Souieba にログインし、差分を確認して確定したときだけ適用されます。rules を null にすると、会話の設定を消してプロジェクトの設定に戻す提案になります。",
+      "共有設定の変更案を作ります。エージェントからの変更はすぐには適用されず、主人が設定画面で差分を確認して確定したときだけ適用されます。rules を null にすると、会話の設定を消してプロジェクトの設定に戻す提案になります。",
     input: z.strictObject({ scope: settingsScope, rules: ShareRulesSchema.nullable(), baseRevision: z.number().int().min(0) }),
     scope: "policy:write",
     visibility: ["model"],
@@ -286,7 +283,7 @@ export const TOOLS: ToolDef[] = [
       const r = saveSettings(t, t.principal.personId, a.scope, a.rules, a.baseRevision, true);
       return {
         data: { status: "confirmation_required", ...r },
-        text: `変更案を確認待ちにしました。主人に ${settingsLink(t)} を開いて確定してもらってください（Passkey でのログインが要ります）。`,
+        text: `変更案を確認待ちにしました。主人に設定画面（AI ホストの中の画面か ${settingsLink(t)}）で確定してもらってください。`,
       };
     },
   },
@@ -368,8 +365,8 @@ export const TOOLS: ToolDef[] = [
     visibility: ["app"],
     annotations: write(),
     handler: (t, a: { pendingId: string; decision: "apply" | "cancel" }) => {
-      // 確定は Passkey でログインした Web からだけ。AI ホストの中の画面からの呼び出しは、人が押したかをサーバが確かめられないため
-      if (a.decision === "apply") requireWeb(t);
+      // 設定画面（Web と、AI ホストの中の MCP Apps の画面）で本人が押したときだけ呼ばれる。
+      // visibility が app のツールをモデルに見せないのはホストの役目（docs/design/sharing.md）
       return { data: decidePending(t, t.principal.personId, a.pendingId, a.decision) };
     },
   },
@@ -422,12 +419,8 @@ export const TOOLS: ToolDef[] = [
         case "create_project":
           return { data: createGroupProject(t, me, a.groupId ?? "", a.name ?? "") };
         case "join_project":
-          // 参加すると、そのプロジェクト宛ての設定が届くようになる（範囲が広がる）
-          requireWeb(t);
-          setProjectParticipation(t, me, a.groupProjectId ?? "", true);
-          return { data: { ok: true } };
         case "leave_project":
-          setProjectParticipation(t, me, a.groupProjectId ?? "", false);
+          setProjectParticipation(t, me, a.groupProjectId ?? "", a.action === "join_project");
           return { data: { ok: true } };
         case "leave":
           leaveGroup(t, me, a.groupId ?? "");
@@ -436,10 +429,7 @@ export const TOOLS: ToolDef[] = [
           removeMember(t, me, a.groupId ?? "", a.personId ?? "");
           return { data: { ok: true } };
         default: {
-          // 共有しない内容を減らすと、メンバー全員の共有が広がる
-          const next = new Set<Classification>(a.deniedClassifications ?? []);
-          if (deniedClassifications(t, a.groupId ?? "").some((c) => !next.has(c))) requireWeb(t);
-          setGroupPolicy(t, me, a.groupId ?? "", [...next]);
+          setGroupPolicy(t, me, a.groupId ?? "", a.deniedClassifications ?? []);
           return { data: { ok: true } };
         }
       }
@@ -483,9 +473,6 @@ export const TOOLS: ToolDef[] = [
     handler: (t, a: { personId: string; response: "request" | "accept" | "reject" | "block" | "unblock" | "remove" }) => {
       const me = t.principal.personId;
       if (a.response === "request") return { data: requestConnection(t, me, a.personId) };
-      // 承認は共有を広げる操作。Web 以外からは確認待ちにする
-      if (a.response === "accept" && t.principal.via !== "web") return { data: { pending: proposeConnectionAccept(t, me, a.personId) } };
-      if (a.response === "unblock") requireWeb(t);
       return { data: respondConnection(t, me, a.personId, a.response) };
     },
   },

@@ -385,24 +385,23 @@ describe("共有と配信", () => {
     expect((await hostB.tool("souieba_context_get")).data.context).toContain("確定したあと");
   });
 
-  it("AI ホストの中の設定画面（MCP Apps）からは、共有を広げる変更を確定できない", async () => {
+  it("AI ホストの中の設定画面（MCP Apps）から、確認待ちを確定できる", async () => {
     const h = harness();
     const { a, b, hostA } = await pair(h);
+    const ui = await h.connectHost(a, { ui: true });
     const t = await hostA.tool("souieba_project_bind", { projectName: "研究", createIfMissing: true, workKey: "w1" });
     const proposal = await hostA.tool("souieba_policy_propose", {
       scope: { type: "project", id: t.data.projectId },
       rules: { enabled: true, targets: { groups: [], groupProjects: [], persons: [b.personId] }, excludes: [], classifications: ["progress"], allowSensitive: false },
       baseRevision: 0,
     });
-    const pendingId = proposal.data.pendingId;
-    const viaHost = await hostA.tool("souieba_app_decide", { pendingId, decision: "apply" });
-    expect(viaHost.ok).toBe(false);
-    expect(viaHost.error.code).toBe("confirm_on_web");
-    const viaWeb = await a.api("POST", "/api/app/call", { name: "souieba_app_decide", arguments: { pendingId, decision: "apply" } });
-    expect(viaWeb.status).toBe(200);
+    const viaApp = await ui.tool("souieba_app_decide", { pendingId: proposal.data.pendingId, decision: "apply" });
+    expect(viaApp.ok).toBe(true);
+    const view = await hostA.tool("souieba_policy_get", { projectId: t.data.projectId });
+    expect(view.data.rules.enabled).toBe(true);
   });
 
-  it("ブロック解除・グループのプロジェクトへの参加・方針の緩和は、AI ホストからはできない", async () => {
+  it("ブロック解除はモデル用のツールからはできず、設定画面（MCP Apps）からはできる。グループの参加・方針も設定画面から変えられる", async () => {
     const h = harness();
     const a = await h.signup("a@example.com", "あおい");
     const b = await h.signup("b@example.com", "ぶんた");
@@ -415,17 +414,10 @@ describe("共有と配信", () => {
     await call(a, "souieba_app_connection", { personId: b.personId, response: "block" });
     const host = await h.connectHost(a, { ui: true });
     const un = await host.tool("souieba_connection_respond", { personId: b.personId, response: "unblock" });
-    expect(un.error.code).toBe("confirm_on_web");
-    const un2 = await host.tool("souieba_app_connection", { personId: b.personId, response: "unblock" });
-    expect(un2.error.code).toBe("confirm_on_web");
-    const join = await host.tool("souieba_app_group", { action: "join_project", groupProjectId: gp.body.data.groupProjectId });
-    expect(join.error.code).toBe("confirm_on_web");
-    const relax = await host.tool("souieba_app_group", { action: "set_policy", groupId, deniedClassifications: [] });
-    expect(relax.error.code).toBe("confirm_on_web");
-    // 狭める変更は AI ホストからでもできる
-    const tighten = await host.tool("souieba_app_group", { action: "set_policy", groupId, deniedClassifications: ["life", "method"] });
-    expect(tighten.ok).toBe(true);
-    expect((await call(a, "souieba_app_connection", { personId: b.personId, response: "unblock" })).status).toBe(200);
+    expect(un.error.code).toBe("confirm_in_settings");
+    expect((await host.tool("souieba_app_connection", { personId: b.personId, response: "unblock" })).ok).toBe(true);
+    expect((await host.tool("souieba_app_group", { action: "join_project", groupProjectId: gp.body.data.groupProjectId })).ok).toBe(true);
+    expect((await host.tool("souieba_app_group", { action: "set_policy", groupId, deniedClassifications: [] })).ok).toBe(true);
   });
 
   it("グループを抜けて招待で戻っても、以前のプロジェクトへの参加は戻らない", async () => {

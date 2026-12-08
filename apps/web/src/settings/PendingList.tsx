@@ -1,8 +1,7 @@
 import { Button, Card, ErrorNotice, formatDate } from "../ui/kit.tsx";
 import { useAction, useSettings } from "./context.tsx";
-import { WebOnlyButton } from "./shared.tsx";
 
-/** 確認待ち（共有を広げる変更・友だちの承認）。確定は Web だけ、取り消しはどこからでも */
+/** 確認待ち（共有を広げる変更・友だちの承認）。本人が確定するまで反映しない */
 export function PendingList() {
   const { t, snap } = useSettings();
   const { busy, error, run } = useAction();
@@ -15,7 +14,6 @@ export function PendingList() {
       </h2>
       <p className="mt-1 mb-3 text-[15px] text-muted">
         共有を広げる変更や友だちの承認です。確定するまで反映されません。
-        {t.kind === "mcp-app" && "確定は、ブラウザで Souieba に Passkey でログインして行います。"}
       </p>
       <ErrorNotice error={error} />
       <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
@@ -26,7 +24,9 @@ export function PendingList() {
               <p className="m-0 text-sm text-muted">期限 {formatDate(p.expiresAt)}</p>
             </div>
             <div className="flex gap-2">
-              <WebOnlyButton label="確定" busy={busy} onWeb={() => void decide(p.pendingId, "apply")} />
+              <Button disabled={busy} onClick={() => void decide(p.pendingId, "apply")}>
+                確定
+              </Button>
               <Button variant="secondary" disabled={busy} onClick={() => void decide(p.pendingId, "cancel")}>
                 取り消す
               </Button>

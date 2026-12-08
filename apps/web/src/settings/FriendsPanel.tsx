@@ -1,7 +1,6 @@
 import { Button, Card, ConfirmButton, ErrorNotice } from "../ui/kit.tsx";
 import { useAction, useSettings } from "./context.tsx";
 import { InviteCard } from "./InviteCard.tsx";
-import { WebOnlyButton } from "./shared.tsx";
 import type { Snapshot } from "./types.ts";
 
 export function FriendsPanel() {
@@ -34,7 +33,6 @@ export function FriendsPanel() {
                     <div className="flex flex-wrap gap-2">
                       {c.status === "pending" && c.direction === "incoming" && (
                         <>
-                          {/* AI ホストの中では確認待ちになり、上の「確認待ち」からブラウザで確定する */}
                           <Button disabled={busy} onClick={() => respond(c.personId, "accept")}>
                             承認
                           </Button>
@@ -58,7 +56,9 @@ export function FriendsPanel() {
                         />
                       )}
                       {c.status === "blocked" ? (
-                        <WebOnlyButton variant="secondary" label="ブロックを解除" busy={busy} onWeb={() => void respond(c.personId, "unblock")} />
+                        <Button variant="secondary" disabled={busy} onClick={() => respond(c.personId, "unblock")}>
+                          ブロックを解除
+                        </Button>
                       ) : (
                         <ConfirmButton
                           label="ブロック"
