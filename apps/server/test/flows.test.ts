@@ -195,37 +195,45 @@ describe("OAuth と Remote MCP", () => {
     expect((await check("https://evil.example.com/callback")).status).toBe(400);
   });
 
-  it("Skills extension で、使い方の Skill（skill://souieba/SKILL.md）を配る", async () => {
+  it("Skills extension で、やりたいことごとの Skill（setup・share・news・invite・review）を配る", async () => {
     const h = harness();
     const a = await h.signup("あおい");
     const host = await h.connectHost(a, { ui: false });
     const init = await host.rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "x", version: "1" } });
     expect(init.body.result.capabilities.extensions).toHaveProperty("io.modelcontextprotocol/skills");
     expect(init.body.result.capabilities.resources).toBeDefined();
+    // 毎回守ることは Skill ではなく instructions に置き、Skill の在りかを示す
+    expect(init.body.result.instructions).toContain("souieba_context_get");
+    expect(init.body.result.instructions).toContain("setup・share・news・invite・review");
 
     const list = await host.rpc("skills/list", {});
     expect(list.body.result).toMatchObject({ resultType: "complete", cacheScope: "public" });
-    const [skill] = list.body.result.skills;
-    expect(skill.uri).toBe("skill://souieba/SKILL.md");
-    // URI の最後の段と frontmatter の name が同じ
-    expect(skill.frontmatter.name).toBe("souieba");
-    expect(skill.frontmatter.description).toContain("Souieba");
+    const skills = list.body.result.skills as { uri: string; frontmatter: Record<string, string>; resources: { uri: string; digest: string; size: number }[] }[];
+    expect(skills.map((s) => s.frontmatter.name)).toEqual(["setup", "share", "news", "invite", "review"]);
 
-    // 目録の digest・size が、resources/read で返る中身と合う
-    const read = await host.rpc("resources/read", { uri: skill.uri });
-    const text = read.body.result.contents[0].text as string;
-    const { createHash } = await import("node:crypto");
-    expect(skill.resources).toEqual([{ uri: skill.uri, digest: `sha256:${createHash("sha256").update(text).digest("hex")}`, size: Buffer.byteLength(text) }]);
-    expect(text).toContain("souieba_context_get");
-    // 中身で案内するツールは、どれも実在する
     const tools = (await host.rpc("tools/list")).body.result.tools.map((t: any) => t.name);
-    const named = [...text.matchAll(/`(souieba_[a-z_]+)`/g)].map((m) => m[1]);
-    expect(named.length).toBeGreaterThan(5);
-    for (const name of new Set(named)) expect(tools).toContain(name);
-
-    const res = await host.rpc("resources/list");
-    expect(res.body.result.resources.map((r: any) => r.uri)).toContain("skill://souieba/SKILL.md");
-    expect((await host.rpc("skills/get", { uri: skill.uri })).body.result.skill).toEqual(skill);
+    const { createHash } = await import("node:crypto");
+    const listed = (await host.rpc("resources/list")).body.result.resources.map((r: any) => r.uri);
+    for (const skill of skills) {
+      // URI は skill://souieba/<名前>/SKILL.md で、最後の段と frontmatter の name が同じ
+      expect(skill.uri).toBe(`skill://souieba/${skill.frontmatter.name}/SKILL.md`);
+      expect(skill.frontmatter.description!.length).toBeGreaterThan(20);
+      expect((await host.rpc("skills/get", { uri: skill.uri })).body.result.skill).toEqual(skill);
+      for (const file of skill.resources) {
+        // 目録の digest・size が、resources/read で返る中身と合う
+        const text = (await host.rpc("resources/read", { uri: file.uri })).body.result.contents[0].text as string;
+        expect(file).toEqual({ uri: file.uri, digest: `sha256:${createHash("sha256").update(text).digest("hex")}`, size: Buffer.byteLength(text) });
+        expect(listed).toContain(file.uri);
+        // 中身で案内するツールは、どれも実在する
+        for (const name of new Set([...text.matchAll(/`(souieba_[a-z_]+)`/g)].map((m) => m[1]))) expect(tools).toContain(name);
+        // SKILL.md から案内する別ファイルは、目録にある
+        for (const ref of new Set([...text.matchAll(/`(references\/[a-z-]+\.md)`/g)].map((m) => m[1]))) {
+          expect(skill.resources.map((r) => r.uri)).toContain(skill.uri.replace("SKILL.md", ref!));
+        }
+      }
+    }
+    // share は例文を別ファイルに分け、必要なときだけ読ませる
+    expect(skills.find((s) => s.frontmatter.name === "share")!.resources.map((r) => r.uri)).toContain("skill://souieba/share/references/examples.md");
     expect((await host.rpc("skills/get", { uri: "skill://nope/SKILL.md" })).body.error.code).toBe(-32602);
   });
 
@@ -247,7 +255,7 @@ describe("OAuth と Remote MCP", () => {
 
     // セッションなしで、要求ごとの _meta だけで使える
     const list = await host.rpc("skills/list", { _meta: meta() }, { "mcp-session-id": "" });
-    expect(list.body.result.skills[0].uri).toBe("skill://souieba/SKILL.md");
+    expect(list.body.result.skills[0].uri).toBe("skill://souieba/setup/SKILL.md");
     expect(list.headers.get("mcp-session-id")).toBeNull();
     const tools = await host.rpc("tools/list", { _meta: meta() });
     expect(tools.body.result.resultType).toBe("complete");

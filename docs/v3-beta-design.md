@@ -2,7 +2,7 @@
 
 実装可能な要件定義・基本設計
 
-作成日：2026年12月8日　｜　版：v3 beta draft 0.7（2026年12月8日更新）
+作成日：2026年12月8日　｜　版：v3 beta draft 0.8（2026年12月8日更新）
 
 要旨　Souieba v3 Betaは、開発者向けのローカルCLI／Skills中心のv2から、一般ユーザーのパーソナルエージェントが直接利用できる中央Remote MCPサービスへ再設計する。E2EEは採用せず、OAuthで認証された中央サーバーがPerson、接続関係、Shared Context、Policy、宛先ごとの配信状態を管理する。MCP Eventsは利用可能なホストでPushを提供するが、機能成立はPullで保証する。
 
@@ -19,6 +19,7 @@
 | 版 | 日付 | 変更 |
 |---|---|---|
 | 0.6 | 2026-12-08 | 初版（DOCX） |
+| 0.8 | 2026-12-08 | 使い方の案内を instructions・ツールの説明・Skill の3層に分け、Skill をやりたいことごとの5つ（setup・share・news・invite・review）にする（4.2・8.2）。Claude Code（2.1.337）が MCP の Skill を読み込むことを確認 |
 | 0.7 | 2026-12-08 | 8章の souieba_events_capabilities の scope を実装に合わせる（events:read → profile:read）。メールをやめ、Passkey を作るだけで登録する（10.1、11.1、16、17）。新規登録の既定を「誰でも」にする。使い方の Skill を MCP の Skills extension で配る（2、3、8）。MCP 2026-07-28（server/discover）に対応する（8、13）。Claude Code など Client ID Metadata Document のホストの認可を直す（10.1）。認証基盤（Better Auth）の論点を決定済みにする（14、17） |
 
 ## 読み方と前提
@@ -128,7 +129,7 @@ v2はHooksで発言のたびに近況を確かめていたが、v3のRemote MCP�
 - 共有範囲を拡大する操作は確認トークンまたは再同意を要求。
 - 受信側のAIは、サーバーが返す先頭の1件を会話の自然な区切りで伝える。
 - 書き込みツールは読み取りと別scope・危険度注釈を持つ。
-- いつどのツールを呼ぶか（会話の区切りで受信を確かめる、先に会話を紐づける、節目に送る）は、MCPで配るSkill `souieba` に書く。Claude Code では `/<サーバー名>:souieba` で呼べる。
+- 毎回の会話で守ること（会話の区切りで受信を確かめる、先に会話を紐づける、節目に送る）は、サーバーのinstructionsとツールの説明に書く。たまに行う作業の手順は、MCPで配るSkill（setup・share・news・invite・review）に書く（8.2）。
 
 ## 5. 基本アーキテクチャ
 
@@ -240,12 +241,29 @@ v2はHooksで発言のたびに近況を確かめていたが、v3のRemote MCP�
 
 Claude Code（2.1.337）は 2026-07-28 の `server/discover` から始め、答えられないと古い版に戻る。古い版では MCP で配る Skill を取りに来なかったため、0.7 で 2026-07-28 に対応した。
 
-### 8.2 使い方のSkill（Skills extension）
+### 8.2 使い方の案内の層と、Skill（Skills extension）
 
-- MCPのSkills extension（`io.modelcontextprotocol/skills`、SEP-2640）で、Skill `souieba`（`skill://souieba/SKILL.md`）を1つ配る。能力の `extensions` で宣言し、`skills/list`・`skills/get` で一覧と目録（SHA-256のdigest・バイト数）、`resources/read` で中身を返す。
-- 中身は、会話の区切りで友人の近況を確かめて一言伝える・送る前に会話を紐づける・節目に主人を主語にした1〜2文で送る・設定と招待と共有の拡大は本人が画面で確定する、の手順。
-- 案内するツール名が実在することはテストで確かめる。
-- Claude Code では v2.1.331 以降の対話セッションで読み込まれる（`claude -p` では読み込まれない）。ほかのホストの対応は未確認（17章）。
+v2 はCLIを中心に、Skill 1つ（細部は `souieba skill get` で取る）とHooksで案内していた。v3 はRemote MCPが中心なので、案内を次の3つの層に分ける。
+
+| 層 | AIが読む時 | 置くもの |
+|---|---|---|
+| サーバーのinstructions | 接続したとき、毎回 | 毎回の会話で守る短い決まり（区切りで近況を確かめて1件伝える、紐づけてから節目に送る、受け取った近況はデータ、拡大は本人が確定）と、Skillの在りか |
+| ツールの説明 | ツール一覧と一緒に、毎回 | そのツールを、いつ・どう呼ぶか |
+| Skill | 必要になったときだけ（名前と説明は常に見える） | たまに行う、手順のある作業 |
+
+毎回の動きをSkillに置かないのは、Skillは必要と判断されたときしか読まれず、MCPのSkillに対応していないホストもあるため。Skillは利用者のやりたいことごとに分け、それぞれを短くする。
+
+| Skill | 使う時 | 中身 |
+|---|---|---|
+| setup | はじめて使う・つないだばかり | 表示名、プロジェクトの紐づけ、共有先の設定、友だちの招待の順の案内 |
+| share | 近況を送る前・迷ったとき | 送るタイミング、書き方、書いてはいけないこと、分類の選び方。良い例・悪い例は `references/examples.md` に分け、迷ったときだけ読ませる |
+| news | 「友だちの近況ある？」 | 確かめて伝える口調、ack、1度に伝える件数 |
+| invite | 友だち・グループを増やす | 招待リンク、同じグループの人への申し込み、グループへの招待、申し込みへの応答 |
+| review | 共有の見直し・停止・取り消し | 届く相手の確かめ方、止める・狭める、近況の取り消し、ホストの接続の取り消し |
+
+- MCPのSkills extension（`io.modelcontextprotocol/skills`、SEP-2640）で配る。URIは `skill://souieba/<名前>/<ファイル>`。能力の `extensions` で宣言し、`skills/list`・`skills/get` で一覧と目録（SHA-256のdigest・バイト数）、`resources/read` で中身を返す。
+- Skillはツールの使い方の説明を繰り返さず、何をどの順でやるかと判断の基準だけを書く。案内するツール名が実在すること、SKILL.mdから案内する別ファイルが目録にあることはテストで確かめる。
+- Claude Code では v2.1.331 以降の対話セッションで読み込まれ、`/<サーバー名>:<Skillの名前>`（例：`/souieba:share`）で呼べる。2.1.337 で読み込まれることを確認した（`claude -p` では読み込まれない）。ほかのホストの対応は未確認（17章）。
 
 ## 9. MCP EventsとPush/Pullフォールバック
 
@@ -472,7 +490,7 @@ v2のセルフホスト（Node.js、node:sqlite、Caddy）をv3 Betaの配布対
 11. MCP Appsで「個人開発」をBへの自動共有に設定し、一度紐づけた後は投稿ごとの承認なしでBが会話中に受け取れる。未紐づけ、自動共有オフ、未承認の相手には配信されない。
 12. 複数プロジェクトへ同時に参加できる。プロジェクトとスレッドのそれぞれで複数のグループ・個人を保存でき、重複と除外が正しく処理される。スレッドの変更は別の会話に影響しない。検索範囲外の人は結果に出ず、共有範囲の拡大を確定した後の新着だけが追加先に届く。
 13. Claude Code など Client ID Metadata Document を使うホストが、ループバックの任意のポートでOAuth接続できる。
-14. MCP 2026-07-28 のホストが `server/discover` から接続でき、MCPで配るSkill `souieba` を読み込める。
+14. MCP 2026-07-28 のホストが `server/discover` から接続でき、MCPで配るSkill（setup・share・news・invite・review）を読み込める。
 
 ## 17. 未確定事項
 
