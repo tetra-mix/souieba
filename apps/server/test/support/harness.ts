@@ -1,6 +1,6 @@
 /**
  * テストの土台。node:sqlite の DB の上で、本番と同じ app.ts を動かす。
- * ブラウザ（Cookie・Origin）、Passkey、メール、MCP ホスト（OAuth・Remote MCP）を手元で再現する。
+ * ブラウザ（Cookie・Origin）、Passkey、MCP ホスト（OAuth・Remote MCP）を手元で再現する。
  */
 import { createHash, randomBytes } from "node:crypto";
 import { type AppDeps, createApp } from "../../src/app.ts";
@@ -230,7 +230,6 @@ export const ALL = [
   "context:write",
   "project:bind",
   "connections:write",
-  "context:share",
   "policy:write",
   "events:manage",
 ];

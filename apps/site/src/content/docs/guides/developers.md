@@ -24,13 +24,12 @@ description: Remote MCP のツール、OAuth、MCP Events の仕様。
 | `profile:read` | 自分のプロフィール、Events の対応状況 |
 | `profile:write` | 表示名・ユーザー名・見つかり方を変える |
 | `connections:read` | フレンドとグループを見る、ユーザー名で人を探す |
-| `context:read` | 届いた近況を受け取る |
+| `context:read` | 届いた近況を受け取る、受け取った近況を「伝えた」と記録する |
 | `policy:read` | 共有設定を見る、設定画面を開く |
-| `context:write` | 近況を送る・撤回する、受け取った近況を「伝えた」と記録する |
+| `context:write` | 近況を送る・撤回する |
 | `project:bind` | 会話をプロジェクトに紐づける |
 | `connections:write` | フレンド申請・承認・ブロック、グループの操作、招待 |
-| `context:share` | 共有範囲を広げる |
-| `policy:write` | 共有設定・プロジェクトを変える（すぐ適用される） |
+| `policy:write` | 共有設定・プロジェクトを変える（共有範囲を広げる変更も含め、すぐ適用される） |
 | `events:manage` | Webhook を購読する |
 
 ## ツール

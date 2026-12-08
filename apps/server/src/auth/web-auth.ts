@@ -13,7 +13,7 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { authFlows, passkeys, webSessions } from "../db/schema.ts";
 import { fromB64url, b64url, newId, newSecret, sha256 } from "../lib/crypto.ts";
 import { DAY_MS, MINUTE_MS, isoAfter } from "../lib/time.ts";
@@ -255,11 +255,19 @@ export function requireRecentLogin(ctx: Ctx, session: { createdAt: string }) {
   }
 }
 
-export function deletePasskey(ctx: Ctx, accountId: string, personId: string, passkeyId: string) {
+/**
+ * Passkey を削除する。失くした端末の Passkey を消すときは、その端末に残ったログインも使えなくしたいので、
+ * 今のセッション（currentToken）以外のログインをすべて終わらせる（セッションはどの Passkey で作ったかを持たない）
+ */
+export async function deletePasskey(ctx: Ctx, accountId: string, personId: string, passkeyId: string, currentToken: string | undefined) {
   const all = passkeysOf(ctx, accountId);
   if (!all.some((p) => p.id === passkeyId)) throw notFound("Passkey");
   if (all.length <= 1) throw badRequest("last_passkey", "最後の Passkey は削除できません。先に別の Passkey を追加してください");
-  ctx.db.delete(passkeys).where(and(eq(passkeys.id, passkeyId), eq(passkeys.accountId, accountId))).run();
+  const keep = currentToken ? await sha256(currentToken) : "";
+  ctx.db.transaction(() => {
+    ctx.db.delete(passkeys).where(and(eq(passkeys.id, passkeyId), eq(passkeys.accountId, accountId))).run();
+    ctx.db.delete(webSessions).where(and(eq(webSessions.accountId, accountId), ne(webSessions.idHash, keep))).run();
+  });
   audit(ctx, { actorId: personId, action: "passkey.delete", target: accountId });
 }
 

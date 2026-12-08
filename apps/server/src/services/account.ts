@@ -11,7 +11,6 @@ import {
   connections,
   deliveries,
   groupMembers,
-  groupProjectMembers,
   groups,
   invites,
   oauthClients,
@@ -35,7 +34,7 @@ import { listConnections } from "./connections.ts";
 import type { Ctx } from "./context.ts";
 import { stopSubscriptionsForConnection } from "./events.ts";
 import { listMyGroups } from "./groups.ts";
-import { newHandle, updateProfile, validDisplayName } from "./persons.ts";
+import { newHandle, validDisplayName } from "./persons.ts";
 import { contextHistory } from "./settings.ts";
 import { listBindings, listProjects } from "./projects.ts";
 import { readSettings } from "./policy.ts";
@@ -72,10 +71,6 @@ export function createAccount(ctx: Ctx, rawName: string, accountId = newId("acc"
   });
   audit(ctx, { actorId: personId, action: "account.create", target: accountId });
   return { accountId, personId };
-}
-
-export function renamePerson(ctx: Ctx, personId: string, rawName: string) {
-  return { displayName: updateProfile(ctx, personId, { displayName: rawName }).displayName };
 }
 
 export function listAgentConnections(ctx: Ctx, accountId: string) {
@@ -126,10 +121,9 @@ export function revokeAgentConnection(ctx: Ctx, accountId: string, personId: str
 }
 
 /**
- * アカウントの復旧時に、AI ホストに渡したトークン・未使用の認可コード・購読をすべて無効にする。
- * 接続と紐づけは残すので、本人の AI ホストは Passkey でログインし直して同意すれば元どおり使える。
+ * AI ホストに渡したトークン・未使用の認可コード・購読をすべて無効にする（アカウントの削除で使う）。
  */
-export function endAgentSessions(ctx: Ctx, accountId: string) {
+function endAgentSessions(ctx: Ctx, accountId: string) {
   const now = ctx.now.toISOString();
   const mine = ctx.db.select({ id: agentConnections.id }).from(agentConnections).where(eq(agentConnections.accountId, accountId));
   const ids = mine.all().map((r) => r.id);
@@ -188,12 +182,12 @@ export function deleteAccount(ctx: Ctx, accountId: string, personId: string) {
     ctx.db.update(connections).set({ status: "revoked", updatedAt: now }).where(and(or(eq(connections.personA, personId), eq(connections.personB, personId)), inArray(connections.status, ["pending", "accepted"]))).run();
     ctx.db.update(groupMembers).set({ state: "left", updatedAt: now }).where(eq(groupMembers.personId, personId)).run();
     ctx.db.update(groups).set({ deletedAt: now }).where(and(eq(groups.ownerId, personId), isNull(groups.deletedAt))).run();
-    ctx.db.update(groupProjectMembers).set({ state: "left", updatedAt: now }).where(eq(groupProjectMembers.personId, personId)).run();
     ctx.db.update(invites).set({ revokedAt: now }).where(and(eq(invites.inviterId, personId), isNull(invites.revokedAt))).run();
     ctx.db.update(projects).set({ deletedAt: now }).where(eq(projects.personId, personId)).run();
     ctx.db.update(bindings).set({ deletedAt: now }).where(eq(bindings.personId, personId)).run();
     ctx.db.delete(shareSettings).where(eq(shareSettings.ownerId, personId)).run();
-    ctx.db.update(pendingActions).set({ status: "cancelled", decidedAt: now }).where(and(eq(pendingActions.personId, personId), eq(pendingActions.status, "pending"))).run();
+    // 0.8 までの確認待ち（変更の中身を持つ）も消す
+    ctx.db.delete(pendingActions).where(eq(pendingActions.personId, personId)).run();
     ctx.db.update(subscriptions).set({ status: "stopped", updatedAt: now }).where(eq(subscriptions.personId, personId)).run();
     endAgentSessions(ctx, accountId);
     ctx.db.update(agentConnections).set({ revokedAt: now }).where(and(eq(agentConnections.accountId, accountId), isNull(agentConnections.revokedAt))).run();
