@@ -2,7 +2,7 @@
 
 実装可能な要件定義・基本設計
 
-作成日：2026年12月8日　｜　版：v3 beta draft 0.9（2026年12月8日更新）
+作成日：2026年12月8日　｜　版：v3 beta draft 0.10（2026年12月9日更新）
 
 要旨　Souieba v3 Betaは、開発者向けのローカルCLI／Skills中心のv2から、一般ユーザーのパーソナルエージェントが直接利用できる中央Remote MCPサービスへ再設計する。E2EEは採用せず、OAuthで認証された中央サーバーがPerson、接続関係、Shared Context、Policy、宛先ごとの配信状態を管理する。MCP Eventsは利用可能なホストでPushを提供するが、機能成立はPullで保証する。
 
@@ -19,6 +19,7 @@
 | 版 | 日付 | 変更 |
 |---|---|---|
 | 0.6 | 2026-12-08 | 初版（DOCX） |
+| 0.10 | 2026-12-09 | いろいろな AI ホストからつながるよう、OAuth・HTTP・MCP の実装の違いを吸収する（ChatGPT の Client ID Metadata Document、client_secret を求める DCR、アプリ独自のスキームの戻り先、CORS、バッチ、SSE だけのホスト、2024-11-05）。ツールのスキーマを OpenAI・Gemini 系でも通る形にし、Skill を Prompts と souieba_guide ツールでも出す（8・10・16 章） |
 | 0.9 | 2026-12-08 | フレンドとグループを Discord 型にする（ユーザー名での申請と承認、グループ＝サーバー・ロール・ミュート・フレンドへの直接招待。チャンネルはいったん入れたが、グループだけで足りるとしてやめた）。確認待ちをやめ、主人に頼まれた AI が共有範囲を広げる変更もすぐ適用できるようにする。設定をほぼすべて AI のツールから行えるようにする（Passkey・ホストの接続・アカウント削除は Web だけ）。Skill を friends・groups に分ける。MCP Events を extensions で名乗る（2・4・6・7・8・10・11・12・16・17） |
 | 0.8 | 2026-12-08 | 使い方の案内を instructions・ツールの説明・Skill の3層に分け、Skill をやりたいことごとの5つ（setup・share・news・invite・review）にする（4.2・8.2）。Claude Code（2.1.337）が MCP の Skill を読み込むことを確認 |
 | 0.7 | 2026-12-08 | 8章の souieba_events_capabilities の scope を実装に合わせる（events:read → profile:read）。メールをやめ、Passkey を作るだけで登録する（10.1、11.1、16、17）。新規登録の既定を「誰でも」にする。使い方の Skill を MCP の Skills extension で配る（2、3、8）。MCP 2026-07-28（server/discover）に対応する（8、13）。Claude Code など Client ID Metadata Document のホストの認可を直す（10.1）。認証基盤（Better Auth）の論点を決定済みにする（14、17） |
@@ -248,7 +249,7 @@ Passkeyの追加・削除、AIホストの接続の取り消し、アカウン�
 | 版 | 作法 |
 |---|---|
 | 2026-07-28 | initializeがない。要求ごとに `_meta` で版とクライアントの能力を受け取り、`server/discover` で対応する版と能力を返す。結果に `resultType` と `serverInfo` を付ける。`_meta` の不足・知らない版は HTTP 400 |
-| 2025-11-25・2025-06-18・2025-03-26 | initializeで取り決め、署名した `Mcp-Session-Id` で以後の要求を確かめる |
+| 2025-11-25・2025-06-18・2025-03-26・2024-11-05 | initializeで取り決め、署名した `Mcp-Session-Id` で以後の要求を確かめる |
 
 Claude Code（2.1.337）は 2026-07-28 の `server/discover` から始め、答えられないと古い版に戻る。古い版では MCP で配る Skill を取りに来なかったため、0.7 で 2026-07-28 に対応した。
 
@@ -317,6 +318,8 @@ Passkeyを失くしたときの復旧手段は持たない。同期されるPass
 認可サーバーは外部（Better Authなど）に出さず、Durable ObjectのSQLiteに持つ（0.7で決定。トークン・接続・失効を共有設定と同じトランザクションで扱えるため）。Protected Resource Metadata、authorization server metadata、PKCE S256、resourceパラメータ、issuer・audience・expiry・scope検証を実装要件とする。
 
 クライアントは、Dynamic Client Registration（公開クライアントのみ）か、Client ID Metadata Document（HTTPSの `client_id`）で受ける。Client ID Metadata Documentの取得は、公開ホストだけ・サイズと時間の上限つき・リダイレクトを追わない（SSRF対策）。登録した戻り先がポートなしのループバック（`http://localhost/callback` など）なら、認可要求のポート違いを受ける（RFC 8252 7.3。ホスト・パス・クエリは一致が必要）。Claude Codeはこの形で接続する。
+
+ホストごとの実装の違いは、安全を損なわない範囲で受け入れる（0.10）。ChatGPT の Client ID Metadata Document は既定の認証方式が `private_key_jwt` だが `none` にも対応するので受ける。DCR で `client_secret_basic` などを求めるホストには `none` を返す。戻り先にアプリ独自のスキーム（Cursor の `cursor://…` など、RFC 8252 7.1）を認め、`javascript:` などは断る。トークン要求は JSON・Basic ヘッダの `client_id` も受ける。ブラウザの中で動くクライアントのため、`/mcp`・`/oauth/*`・メタデータに CORS を開ける（Cookie は使わないので、どのオリジンでもよい）。ツールの入力スキーマは OpenAI・Gemini 系でも通る書き方に揃え、Skill は Prompts と `souieba_guide` ツールでも読めるようにする。
 
 ここでいうOAuthは「友人同士を接続する仕組み」ではなく、ChatGPT・Claude・DotsなどのMCPホストが、ユーザー本人の代理としてSouiebaのデータへアクセスするためのOAuth 2.1である。SouiebaはResource Server、MCPホストはOAuth Client、認可サーバーはSouieba自身が持つ。ユーザーが同意したscope（例：context:read、context:share）をアクセストークンに付け、Souiebaが毎回検証する。PasskeyによるWebログインとMCP用アクセストークン発行は関連するが、同一のセッションCookieをMCPに渡すものではない。Person間の接続・共有許可はSouieba内部のアプリケーション認可であり、OAuthそのものではない。
 
@@ -518,6 +521,7 @@ v2のセルフホスト（Node.js、node:sqlite、Caddy）をv3 Betaの配布対
 15. ユーザー名の完全一致で人を探し、フレンド申請と承認でつながれる。検索で見つからない設定・申請を受けない設定・ブロックが守られる。
 16. グループに流した近況はメンバーに届き、ミュートしたメンバーには届かない。オーナー・管理者・メンバーの権限が守られる。
 17. 主人に頼まれたAIは、共有範囲を広げる変更・申請の承認・ブロック解除をすぐ適用できる。Passkey・AIホストの接続・アカウントの削除はAIからできない。
+18. ChatGPT・Cursor・ブラウザの中のクライアントなど、OAuth と MCP の実装が違うホストからもつながり、Skill に対応していないホストでも Prompts か `souieba_guide` で使い方の手順を読める。
 
 ## 17. 未確定事項
 

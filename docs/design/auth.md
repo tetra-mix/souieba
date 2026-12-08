@@ -23,6 +23,9 @@
 |---|---|
 | フロー | 認可コード + PKCE（S256 必須）。`resource` は MCP エンドポイント（RFC 8707）と一致すること |
 | クライアント | Dynamic Client Registration（RFC 7591、公開クライアントのみ）、または Client ID Metadata Document（HTTPS の `client_id`。取得は公開ホストだけ、1日キャッシュ） |
+| ホストの違いの吸収 | DCR で `client_secret_basic` などを求められても受け、`none` に置き換えて返す。CIMD は既定が `private_key_jwt` でも、対応する方式に `none` があれば受ける（ChatGPT）。トークン要求は form と JSON のどちらでも受け、Basic ヘッダの `client_id` も読む（秘密は見ない）。戻り先は https・ループバックの http・アプリ独自のスキーム（`cursor://…`、RFC 8252 7.1。`javascript:` などは断る）。リフレッシュで許可していない scope を送られても、断らずに除く。知らない scope（`openid` など）だけなら、省略と同じく全部を同意画面に出す |
+| CORS | `/mcp`・`/oauth/*`・`/.well-known/*` は `Access-Control-Allow-Origin: *`（ブラウザの中で動くクライアントのため。Cookie は使わない）。`/api/*` には付けない |
+| メタデータの置き場所 | `/.well-known/oauth-authorization-server` に加え、`…/oauth-authorization-server/mcp` でも返す。`/.well-known/openid-configuration` は JSON の 404（画面の HTML を返さない） |
 | 同意 | `/oauth/authorize` は Web 画面（React）。要求の検証と認可コードの発行は `/api/oauth/check`・`/api/oauth/decide` でサーバが行う。本人は scope を外せる |
 | トークン | 不透明なランダム値（`sat_`・`srt_`）で、ハッシュだけを保存。アクセス1時間、リフレッシュ30日 |
 | ローテーション | リフレッシュのたびに入れ替える。使用済みのリフレッシュトークン・認可コードの再利用を検知したら、その系列（family）を全部失効する |

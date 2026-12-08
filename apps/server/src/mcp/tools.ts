@@ -22,6 +22,7 @@ import { bindWork, createProject, deleteProject, findProjectByName, renameProjec
 import { computeChange, contextHistory, decidePending, describeScope, saveSettings, settingsSnapshot } from "../services/settings.ts";
 import { readSettings } from "../services/policy.ts";
 import { DEFAULT_RULES } from "../services/policy-types.ts";
+import { SKILL_NAMES, guide } from "./skills.ts";
 
 export const SETTINGS_RESOURCE_URI = "ui://souieba/settings.html";
 
@@ -711,14 +712,48 @@ export const TOOLS: ToolDef[] = [
   },
 ];
 
+// Skill（Skills extension）も Prompts も使えないホスト（ChatGPT など）でも、同じ手順をツールで読めるようにする
+TOOLS.push({
+  name: "souieba_guide",
+  title: "使い方の手順",
+  description: `Souieba の使い方の手順を読みます。はじめての設定、近況の書き方、友人の近況の伝え方、フレンド、グループ、共有の見直しのときに、まずこれで手順を確かめてください。topic: ${SKILL_NAMES.join("・")}（省略すると一覧）。`,
+  input: z.strictObject({ topic: z.enum(SKILL_NAMES as [string, ...string[]]).optional() }),
+  scope: "profile:read",
+  visibility: ["model"],
+  annotations: read,
+  handler: (_t, a: { topic?: string }) => {
+    const g = guide(a.topic);
+    if (!g) throw notFound("その手順");
+    return { data: g, text: "text" in g ? g.text : undefined };
+  },
+});
+
 export const TOOL_MAP = new Map(TOOLS.map((t) => [t.name, t]));
+
+/**
+ * どのホストでも受け付けられる JSON Schema にする。OpenAI・Gemini 系のホストは JSON Schema の一部しか受け付けないので、
+ * $schema を外し、oneOf を anyOf に、const を1つだけの enum にし、Number.MAX_SAFE_INTEGER のような上限は外す
+ */
+export function portableSchema(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(portableSchema);
+  if (!node || typeof node !== "object") return node;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    if (k === "$schema") continue;
+    if (k === "oneOf") out.anyOf = portableSchema(v);
+    else if (k === "const") out.enum = [v];
+    else if ((k === "maximum" || k === "minimum") && typeof v === "number" && Math.abs(v) >= Number.MAX_SAFE_INTEGER) continue;
+    else out[k] = portableSchema(v);
+  }
+  return out;
+}
 
 export function toolList(includeAppOnly: boolean) {
   return TOOLS.filter((t) => includeAppOnly || t.visibility.includes("model")).map((t) => ({
     name: t.name,
     title: t.title,
     description: t.description,
-    inputSchema: z.toJSONSchema(t.input, { io: "input" }),
+    inputSchema: portableSchema(z.toJSONSchema(t.input, { io: "input" })),
     annotations: { title: t.title, ...t.annotations },
     _meta: {
       ui: { ...(t.ui || t.visibility.includes("app") ? { resourceUri: SETTINGS_RESOURCE_URI } : {}), visibility: t.visibility },

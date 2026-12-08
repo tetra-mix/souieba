@@ -109,7 +109,13 @@ function redirectUriMatches(registered: string[], requested: string): boolean {
   });
 }
 
-/** リダイレクト先。https、または手元のアプリ用のループバック（http://127.0.0.1 など） */
+/** アプリ独自のスキームとして受けないもの（ブラウザの中で動いたり、別の意味を持ったりする） */
+const BLOCKED_SCHEMES = new Set(["javascript:", "data:", "vbscript:", "file:", "blob:", "about:", "filesystem:", "ws:", "wss:", "ftp:", "mailto:", "tel:", "sms:", "intent:", "chrome:", "chrome-extension:", "moz-extension:", "view-source:"]);
+
+/**
+ * リダイレクト先。https、手元のアプリ用のループバック（http://127.0.0.1 など）、
+ * またはデスクトップ・モバイルのアプリ独自のスキーム（cursor://… や com.example.app:/callback。RFC 8252 7.1）
+ */
 function validRedirectUri(raw: string): boolean {
   let u: URL;
   try {
@@ -120,7 +126,7 @@ function validRedirectUri(raw: string): boolean {
   if (u.hash || u.username || u.password) return false;
   if (u.protocol === "https:") return true;
   if (u.protocol === "http:") return LOOPBACK_HOSTS.includes(u.hostname);
-  return false;
+  return /^[a-z][a-z0-9+.-]*:$/.test(u.protocol) && !BLOCKED_SCHEMES.has(u.protocol);
 }
 
 const RegistrationSchema = z.object({
@@ -143,12 +149,11 @@ export function registerClient(ctx: Ctx, body: unknown) {
   const parsed = RegistrationSchema.safeParse(body);
   if (!parsed.success) throw new OAuthError("invalid_client_metadata", "クライアントの情報が不正です");
   const m = parsed.data;
-  if (m.token_endpoint_auth_method && m.token_endpoint_auth_method !== "none") {
-    throw new OAuthError("invalid_client_metadata", "token_endpoint_auth_method は none だけに対応しています");
-  }
-  if (m.grant_types?.some((g) => g !== "authorization_code" && g !== "refresh_token")) throw new OAuthError("invalid_client_metadata", "未対応の grant_type です");
-  if (m.response_types?.some((r) => r !== "code")) throw new OAuthError("invalid_client_metadata", "未対応の response_type です");
-  if (!m.redirect_uris.every(validRedirectUri)) throw new OAuthError("invalid_redirect_uri", "redirect_uri は https か、ループバックの http にしてください");
+  // token_endpoint_auth_method・grant_types・response_types は、対応するものに置き換えて返す（RFC 7591 3.2.1。
+  // client_secret_basic などを求めるホストも多いが、返した none に従ってくれる。秘密を送ってきても公開クライアントとして扱う）
+  if (m.grant_types && !m.grant_types.includes("authorization_code")) throw new OAuthError("invalid_client_metadata", "authorization_code が要ります");
+  if (m.response_types && !m.response_types.includes("code")) throw new OAuthError("invalid_client_metadata", "response_type は code だけです");
+  if (!m.redirect_uris.every(validRedirectUri)) throw new OAuthError("invalid_redirect_uri", "redirect_uri は https・ループバックの http・アプリ独自のスキームのどれかにしてください");
   const id = newId("cli");
   const name = clientName(m.client_name, "名前のない AI ホスト");
   const now = ctx.now;
@@ -281,7 +286,8 @@ function parseScopes(raw: string | undefined): Scope[] {
   if (!raw?.trim()) return [...ALL_SCOPES];
   const requested = raw.split(/\s+/).filter(Boolean);
   const known = requested.filter((s): s is Scope => s in SCOPES);
-  if (known.length === 0) return [...READ_SCOPES];
+  // openid・offline_access など知らないものだけなら、省略と同じに扱う
+  if (known.length === 0) return [...ALL_SCOPES];
   return ALL_SCOPES.filter((s) => known.includes(s));
 }
 
@@ -418,10 +424,10 @@ export async function tokenRequest(ctx: Ctx, form: Record<string, string>, fetch
     // scope は狭めることだけできる
     let scope = row.scope;
     if (form.scope) {
-      const asked = form.scope.split(/\s+/).filter(Boolean);
+      // 最初の要求と同じ scope を送り直すホストが多いので、許可済みでないもの（画面で外したもの・知らないもの）は黙って除く
       const granted = row.scope.split(" ");
-      if (asked.some((s) => !granted.includes(s))) throw new OAuthError("invalid_scope", "許可されていない scope です");
-      scope = asked.join(" ");
+      const asked = form.scope.split(/\s+/).filter((s) => granted.includes(s));
+      if (asked.length > 0) scope = asked.join(" ");
     }
     if (form.resource && normalizeResource(ctx, form.resource) !== row.resource) throw new OAuthError("invalid_target", "resource が一致しません");
     return issueTokens(ctx, row.connectionId, row.familyId, scope, row.resource);
@@ -468,7 +474,7 @@ export async function revokeToken(ctx: Ctx, form: Record<string, string>) {
 
 /** Remote MCP のアクセストークンを確かめ、本人を返す。だめなら null */
 export async function authenticateBearer(ctx: Ctx, header: string | undefined): Promise<Principal | null> {
-  const m = /^Bearer\s+(sat_[A-Za-z0-9_-]{30,})$/.exec(header ?? "");
+  const m = /^Bearer\s+(sat_[A-Za-z0-9_-]{30,})\s*$/i.exec(header ?? "");
   if (!m) return null;
   const row = ctx.db
     .select()
