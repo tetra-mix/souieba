@@ -125,6 +125,25 @@ describe("登録・招待", () => {
     expect((await h.browser().api("POST", "/api/passkey/register/options", {})).status).toBe(401);
   });
 
+  it("Passkey を削除すると、今のブラウザ以外のログインは終わる（失くした端末に残ったログインを使えなくする）", async () => {
+    const h = harness();
+    const a = await h.signup("あおい");
+    const { SoftAuthenticator } = await import("./support/authenticator.ts");
+    const lost = await new SoftAuthenticator("souieba.test", "https://souieba.test").init();
+    const o = await a.api("POST", "/api/passkey/register/options", {});
+    await a.api("POST", "/api/passkey/register/verify", { response: await lost.register(o.body.data.options) });
+    // 失くした端末でもログインしていた
+    const other = h.browser();
+    const lo = await other.api("POST", "/api/passkey/login/options", {});
+    expect((await other.api("POST", "/api/passkey/login/verify", { response: await lost.authenticate(lo.body.data.options) })).status).toBe(200);
+    expect((await other.api("GET", "/api/me")).status).toBe(200);
+    const lostId = Buffer.from(lost.credentialId).toString("base64url");
+    expect((await a.api("GET", "/api/me")).body.data.passkeys.map((p: any) => p.id)).toContain(lostId);
+    expect((await a.api("DELETE", `/api/me/passkeys/${encodeURIComponent(lostId)}`)).status).toBe(200);
+    expect((await other.api("GET", "/api/me")).status).toBe(401);
+    expect((await a.api("GET", "/api/me")).status).toBe(200);
+  });
+
   it("Passkey の追加・削除は、ログインから時間が経っていると再ログインを求める", async () => {
     const h = harness();
     const a = await h.signup("あおい");
@@ -411,7 +430,7 @@ describe("共有と配信", () => {
     // 未接続の相手を宛先にしても届かない
     const rules = { enabled: true, targets: { groups: [], persons: [b.personId] }, excludes: [], classifications: ["progress"], allowSensitive: false };
     const save = await a.api("POST", "/api/app/call", { name: "souieba_app_save_settings", arguments: { scope: { type: "project", id: bind.data.projectId }, rules, baseRevision: 0 } });
-    await a.api("POST", "/api/app/call", { name: "souieba_app_decide", arguments: { pendingId: save.body.data.pendingId, decision: "apply" } });
+    expect(save.body.data.applied).toBe(true);
     const none = await hostA.tool("souieba_context_create", { bindingId: bind.data.bindingId, text: "テストを書いた", classification: "progress", idempotencyKey: key() });
     expect(none.data.deliveredTo).toBe(0);
     expect((await hostB.tool("souieba_context_get")).data.context).toBeNull();
@@ -513,7 +532,7 @@ describe("共有と配信", () => {
     expect(stale.error.code).toBe("revision_conflict");
   });
 
-  it("紐づけと同時に、フレンド（ユーザー名）やチャンネルへ流せる", async () => {
+  it("紐づけと同時に、フレンド（ユーザー名）やグループへ流せる", async () => {
     const h = harness();
     const { b, hostA, hostB } = await pair(h);
     const bHandle = (await hostB.tool("souieba_profile_get")).data.handle as string;
@@ -529,6 +548,46 @@ describe("共有と配信", () => {
     const ng = await hostA.tool("souieba_project_bind", { projectName: "個人開発", shareTo: { friends: [cHandle] } });
     expect(ng.ok).toBe(false);
     expect(b.personId).toBeTruthy();
+  });
+
+  it("shareTo が通らないとき（許可がない・参加していないグループ）は、プロジェクトも紐づけも作らない", async () => {
+    const h = harness();
+    const { a, hostA } = await pair(h);
+    const bindOnly = await h.connectHost(a, { scopes: ["profile:read", "context:read", "policy:read", "project:bind"] });
+    const denied = await bindOnly.tool("souieba_project_bind", { projectName: "許可なし", createIfMissing: true, shareTo: { groups: [] } });
+    expect(denied.status).toBe(403);
+    const c = await h.signup("ちか");
+    const hostC = await h.connectHost(c);
+    const other = (await hostC.tool("souieba_group_manage", { action: "create", name: "よその集まり" })).data;
+    const notMember = await hostA.tool("souieba_project_bind", { projectName: "よそ", createIfMissing: true, shareTo: { groups: [other.groupId] } });
+    expect(notMember.ok).toBe(false);
+    const snap = (await hostA.tool("souieba_settings_open")).data;
+    expect(snap.projects).toHaveLength(0);
+    expect(snap.threads).toHaveLength(0);
+  });
+
+  it("読み取りの許可だけの接続でも、受け取った近況を「伝えた」と記録できる", async () => {
+    const h = harness();
+    const { a, b, hostA } = await pair(h);
+    const { bindingId } = await shareToB(h, a, hostA, b.personId);
+    const readOnly = await h.connectHost(b, { scopes: ["profile:read", "connections:read", "context:read", "policy:read"] });
+    await hostA.tool("souieba_context_create", { bindingId, text: "読むだけの接続に届く近況", classification: "progress", idempotencyKey: key() });
+    const got = await readOnly.tool("souieba_context_get");
+    expect(got.data.context).toContain("読むだけの接続");
+    expect((await readOnly.tool("souieba_context_ack", { deliveryId: got.data.deliveryId })).ok).toBe(true);
+    h.clock.advance(6 * MINUTE_MS);
+    expect((await readOnly.tool("souieba_context_get")).data.context).toBeNull();
+  });
+
+  it("Souieba のトークンや招待コードを含む近況は送れない", async () => {
+    const h = harness();
+    const { a, b, hostA } = await pair(h);
+    const { bindingId } = await shareToB(h, a, hostA, b.personId);
+    for (const text of [`招待コードは inv_${"A1b2C3d4".repeat(4)} です`, `トークン sat_${"Z9y8X7w6".repeat(5)} を使った`]) {
+      const r = await hostA.tool("souieba_context_create", { bindingId, text, classification: "progress", idempotencyKey: key() });
+      expect(r.ok, text).toBe(false);
+      expect(r.error.code).toBe("safety_rejected");
+    }
   });
 
   it("送った近況の履歴を AI から見て、前の近況も取り消せる", async () => {
@@ -766,6 +825,27 @@ describe("Events（Webhook）", () => {
     }
     expect(h.webhooks.length - before).toBe(6);
     expect((await hostB.tool("souieba_context_get")).data.context).toContain("Push が届かない");
+  });
+
+  it("同意し直して events:manage を外した接続には、前の購読からも送らない", async () => {
+    const h = harness();
+    const { a, b, hostA, hostB } = await pair(h);
+    const { bindingId } = await shareToB(h, a, hostA, b.personId);
+    h.setWebhookHandler(async (req) => {
+      const body = (await req.json()) as any;
+      return body.type === "verification" ? Response.json({ challenge: body.challenge }) : new Response("ok");
+    });
+    await hostB.rpc("events/subscribe", { name: "friend.context.available", arguments: {}, delivery, cursor: null });
+    const { agentConnections } = await import("../src/db/schema.ts");
+    const { eq } = await import("drizzle-orm");
+    // 同意し直しで events:manage を外した状態にする（同じクライアントの接続の scope が狭まる）
+    for (const row of h.db.select().from(agentConnections).all()) {
+      h.db.update(agentConnections).set({ scope: row.scope.split(" ").filter((s) => s !== "events:manage").join(" ") }).where(eq(agentConnections.id, row.id)).run();
+    }
+    const before = h.webhooks.length;
+    await hostA.tool("souieba_context_create", { bindingId, text: "購読の許可を外したあとの近況", classification: "progress", idempotencyKey: key() });
+    await h.flushOutbox();
+    expect(h.webhooks.length).toBe(before);
   });
 
   it("challenge を返さないコールバック・非公開のホストは購読できない", async () => {

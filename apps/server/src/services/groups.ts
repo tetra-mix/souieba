@@ -64,16 +64,6 @@ export function myGroupIds(ctx: Ctx, personId: string): string[] {
   return rows.map((r) => r.groupId);
 }
 
-export function activeMemberIds(ctx: Ctx, groupId: string): string[] {
-  if (!activeGroup(ctx, groupId)) return [];
-  return ctx.db
-    .select({ personId: groupMembers.personId })
-    .from(groupMembers)
-    .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.state, "active")))
-    .all()
-    .map((r) => r.personId);
-}
-
 /** グループ宛ての近況を受け取るメンバー（ミュートしていない人） */
 export function receivingMemberIds(ctx: Ctx, groupId: string): string[] {
   if (!activeGroup(ctx, groupId)) return [];

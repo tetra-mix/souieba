@@ -19,7 +19,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { type Scope as SettingsScope, effectiveSettings, resolveRecipients } from "../services/policy.ts";
 import { CLASSIFICATIONS, CLASSIFICATION_LABELS, ShareRulesSchema } from "../services/policy-types.ts";
 import { bindWork, createProject, deleteProject, findProjectByName, renameProject, requireProject, unbind } from "../services/projects.ts";
-import { computeChange, contextHistory, decidePending, describeScope, saveSettings, settingsSnapshot } from "../services/settings.ts";
+import { computeChange, contextHistory, describeScope, saveSettings, settingsSnapshot } from "../services/settings.ts";
 import { readSettings } from "../services/policy.ts";
 import { DEFAULT_RULES } from "../services/policy-types.ts";
 
@@ -90,28 +90,37 @@ function groupName(t: ToolCtx, groupId: string): string | undefined {
   return membership(t, groupId, t.principal.personId) ? activeGroup(t, groupId)?.name : undefined;
 }
 
-/** プロジェクトの共有先に足し、自動共有をオンにする（すぐ適用） */
-function addShareTargets(t: ToolCtx, projectId: string, to: { friends?: string[]; groups?: string[] }) {
+type ShareTargets = { friends: string[]; groups: string[] };
+
+/** shareTo を、フレンドの personId と参加中のグループに確かめる（紐づけなどの変更の前に呼ぶ） */
+function resolveShareTargets(t: ToolCtx, to: { friends?: string[]; groups?: string[] }): ShareTargets {
   const me = t.principal.personId;
-  const scope = { type: "project" as const, id: projectId };
-  const cur = readSettings(t, scope);
-  const rules = cur.saved ? cur.rules : DEFAULT_RULES;
   const friends = (to.friends ?? []).map((f) => {
     const id = resolvePerson(t, f);
     if (!isConnected(t, me, id)) throw forbidden(`@${normalizeHandle(f)} はまだフレンドではありません。先にフレンド申請を送ってください`);
     return id;
   });
+  const groups = to.groups ?? [];
+  for (const g of groups) if (!membership(t, g, me)) throw notFound("グループ");
+  return { friends, groups };
+}
+
+/** プロジェクトの共有先に足し、自動共有をオンにする（すぐ適用） */
+function addShareTargets(t: ToolCtx, projectId: string, to: ShareTargets) {
+  const scope = { type: "project" as const, id: projectId };
+  const cur = readSettings(t, scope);
+  const rules = cur.saved ? cur.rules : DEFAULT_RULES;
   const next = {
     ...rules,
     enabled: true,
     targets: {
-      groups: [...rules.targets.groups, ...(to.groups ?? [])],
-      persons: [...rules.targets.persons, ...friends],
+      groups: [...rules.targets.groups, ...to.groups],
+      persons: [...rules.targets.persons, ...to.friends],
     },
     // 共有先に足した人は、除外から外す
-    excludes: rules.excludes.filter((x) => !friends.includes(x)),
+    excludes: rules.excludes.filter((x) => !to.friends.includes(x)),
   };
-  return saveSettings(t, me, scope, next, cur.revision);
+  return saveSettings(t, t.principal.personId, scope, next, cur.revision);
 }
 
 function manageProject(t: ToolCtx, a: { action: string; projectId?: string; bindingId?: string; name?: string }) {
@@ -208,7 +217,8 @@ export const TOOLS: ToolDef[] = [
     title: "近況を伝えたことを記録",
     description: "souieba_context_get で取得した近況を主人に伝えたあとに呼び、伝達済みにします。同じ近況はもう返りません。",
     input: z.strictObject({ deliveryId: id("dlv") }),
-    scope: "context:write",
+    // 受け取りの一部（伝えたことの記録）なので、受け取る許可（context:read）だけで呼べる
+    scope: "context:read",
     visibility: ["model", "app"],
     annotations: write({ idempotentHint: true }),
     handler: (t, a: { deliveryId: string }) => ({ data: ackContext(t, t.principal, a.deliveryId) }),
@@ -262,6 +272,9 @@ export const TOOLS: ToolDef[] = [
     annotations: write({ idempotentHint: true }),
     handler: (t, a) => {
       const me = t.principal.personId;
+      // 共有先も変えるときは、プロジェクトを作ったり紐づけたりする前に、許可と宛先を確かめる
+      if (a.shareTo) requireScope(t.principal, "policy:write");
+      const targets = a.shareTo ? resolveShareTargets(t, a.shareTo) : null;
       let projectId = a.projectId as string | undefined;
       if (!projectId) {
         // 名前がなければ、流し先のグループ名から作る（「研究室」）
@@ -275,10 +288,7 @@ export const TOOLS: ToolDef[] = [
       const project = requireProject(t, me, projectId);
       const label = (a.label as string | undefined)?.trim() || `${project.name} の会話`;
       const bindingId = bindWork(t, me, t.principal.connectionId!, projectId, a.workKey ?? null, label.slice(0, 60));
-      if (a.shareTo) {
-        requireScope(t.principal, "policy:write");
-        addShareTargets(t, projectId, a.shareTo);
-      }
+      if (targets) addShareTargets(t, projectId, targets);
       const s = bindingSummary(t, projectId, bindingId);
       return {
         data: { bindingId, projectId, projectName: project.name, ...s },
@@ -600,20 +610,6 @@ export const TOOLS: ToolDef[] = [
     handler: (t, a: { scope: SettingsScope; rules: unknown; baseRevision: number }) => ({
       data: saveSettings(t, t.principal.personId, a.scope, a.rules, a.baseRevision),
     }),
-  },
-  {
-    name: "souieba_app_decide",
-    title: "確認待ちを確定・取り消し",
-    description: "0.8 までに作られた確認待ちの操作を、確定または取り消します（設定画面専用。新しい確認待ちは作られません）。",
-    input: z.strictObject({ pendingId: id("pnd"), decision: z.enum(["apply", "cancel"]) }),
-    scope: "policy:write",
-    visibility: ["app"],
-    annotations: write(),
-    handler: (t, a: { pendingId: string; decision: "apply" | "cancel" }) => {
-      // 設定画面（Web と、AI ホストの中の MCP Apps の画面）で本人が押したときだけ呼ばれる。
-      // visibility が app のツールをモデルに見せないのはホストの役目（docs/design/sharing.md）
-      return { data: decidePending(t, t.principal.personId, a.pendingId, a.decision) };
-    },
   },
   {
     name: "souieba_app_project",

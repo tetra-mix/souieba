@@ -189,7 +189,7 @@ function PasskeysCard({ me, reload }: { me: Me; reload: () => Promise<void> }) {
               <ConfirmButton
                 label="削除"
                 title={`Passkey「${p.name}」を削除しますか`}
-                description="この Passkey ではログインできなくなります。"
+                description="この Passkey ではログインできなくなります。安全のため、この画面以外でのログイン（ほかの端末・ブラウザ）も終わります。"
                 confirmLabel="削除する"
                 onConfirm={async () => {
                   await api("DELETE", `/api/me/passkeys/${encodeURIComponent(p.id)}`);

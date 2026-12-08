@@ -7,8 +7,6 @@ import { audit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
 import { checkName, describeReasons } from "./safety.ts";
 
-export type PersonSummary = { personId: string; displayName: string };
-
 /** ユーザー名: 小文字・数字・_・. の 3〜32 文字。. で始まる・終わる、. が続くのは不可（Discord と同じ形） */
 const HANDLE_RE = /^(?!\.)(?!.*\.\.)[a-z0-9_.]{3,32}(?<!\.)$/;
 /** 運営や機能と紛らわしい名前は使わせない */
@@ -118,7 +116,3 @@ export function displayNames(ctx: Ctx, ids: Iterable<string>): Map<string, strin
   return out;
 }
 
-export function summaries(ctx: Ctx, ids: Iterable<string>): PersonSummary[] {
-  const names = displayNames(ctx, ids);
-  return [...names].map(([personId, displayName]) => ({ personId, displayName })).sort((a, b) => a.displayName.localeCompare(b.displayName, "ja"));
-}

@@ -76,17 +76,6 @@ export type AppDeps = {
 const API_BODY_LIMIT = 32 * 1024;
 const MCP_BODY_LIMIT = 64 * 1024;
 
-/** 認証なしで呼べる経路（Worker の入口の検査で使う） */
-export const PUBLIC_PATHS = [
-  "/healthz",
-  "/.well-known/oauth-protected-resource",
-  "/.well-known/oauth-protected-resource/mcp",
-  "/.well-known/oauth-authorization-server",
-  "/oauth/register",
-  "/oauth/token",
-  "/oauth/revoke",
-];
-
 export function createApp(deps: AppDeps) {
   const { db, config } = deps;
   const now = deps.now ?? (() => new Date());
@@ -348,7 +337,7 @@ export function createApp(deps: AppDeps) {
   app.delete("/api/me/passkeys/:id", async (c) => {
     const s = await session(c);
     requireRecentLogin(ctxOf(c), s);
-    deletePasskey(ctxOf(c), s.accountId, s.personId, c.req.param("id"));
+    await deletePasskey(ctxOf(c), s.accountId, s.personId, c.req.param("id"), getCookie(c, sessionCookie));
     return c.json({ ok: true, data: {} });
   });
   app.delete("/api/me/agent-connections/:id", async (c) => {
