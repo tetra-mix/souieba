@@ -1,13 +1,10 @@
 /**
  * 設定画面（MCP Apps と Web）とエージェントからの設定変更。
- * 共有範囲を広げる変更と接続の承認は、scope だけでは実行できない。確認待ち（pending_actions）を作り、
- * 本人が Web（Passkey でログイン）で差分を見て確定したときだけ適用する（AI ホストの中の設定画面からは確定できない）。
- * 停止・宛先の解除など狭める変更はすぐ適用する。
+ * 共有範囲を広げる変更も狭める変更も、すぐ適用する（設計書 0.9 で確認待ちをやめた。主人が AI に頼んだ設定は、そのまま効く）。
+ * 確認待ち（pending_actions）は作らない。0.8 までに作られた確認待ちだけ、確定・取り消しができる。
  */
-import { and, desc, eq, gt, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { pendingActions, sharedContexts } from "../db/schema.ts";
-import { newId } from "../lib/crypto.ts";
-import { DAY_MS, isoAfter } from "../lib/time.ts";
 import { ApiError, badRequest, conflict, gone, notFound } from "../errors.ts";
 import { audit } from "./audit.ts";
 import { listConnections, respondConnection } from "./connections.ts";
@@ -27,9 +24,6 @@ import {
 } from "./policy.ts";
 import { CLASSIFICATION_LABELS, type ShareRules, ShareRulesSchema, normalizeRules } from "./policy-types.ts";
 import { listBindings, listProjects } from "./projects.ts";
-
-const PENDING_TTL_MS = DAY_MS;
-const MAX_PENDING = 20;
 
 export type PendingKind = "settings.save" | "connection.accept";
 
@@ -102,35 +96,11 @@ function summarizeSettings(ctx: Ctx, me: string, p: SettingsPayload, diff: Retur
       : (listBindings(ctx, me).find((x) => x.bindingId === p.scope.id)?.label ?? "会話");
   const parts: string[] = [];
   if (diff.enabling) parts.push("自動共有をオン");
+  if (diff.removedRecipients.length) parts.push(`届く人から外す: ${diff.removedRecipients.map((r) => r.displayName).join("、")}`);
   if (diff.addedRecipients.length) parts.push(`届く人を追加: ${diff.addedRecipients.map((r) => r.displayName).join("、")}`);
   if (diff.addedContents.length) parts.push(`内容を追加: ${diff.addedContents.join("、")}`);
   if (diff.allowingSensitive) parts.push("機微な近況も共有");
-  return `「${scopeName}」の共有設定: ${parts.join(" / ") || "宛先の追加"}`;
-}
-
-function createPending(ctx: Ctx, me: string, kind: PendingKind, payload: unknown, summary: string) {
-  const open = ctx.db
-    .select({ id: pendingActions.id })
-    .from(pendingActions)
-    .where(and(eq(pendingActions.personId, me), eq(pendingActions.status, "pending"), gt(pendingActions.expiresAt, ctx.now.toISOString())))
-    .all();
-  if (open.length >= MAX_PENDING) throw badRequest("limit_reached", "確認待ちが多すぎます。Souieba の「共有の設定」で確定するか取り消してください");
-  const id = newId("pnd");
-  ctx.db
-    .insert(pendingActions)
-    .values({
-      id,
-      personId: me,
-      kind,
-      payload: JSON.stringify(payload),
-      summary,
-      status: "pending",
-      createdAt: ctx.now.toISOString(),
-      expiresAt: isoAfter(ctx.now, PENDING_TTL_MS),
-    })
-    .run();
-  audit(ctx, { actorId: me, action: `pending.create`, target: id, decision: "info", reason: kind });
-  return id;
+  return `「${scopeName}」の共有設定: ${parts.join(" / ") || "変更"}`;
 }
 
 /** 保存したらどう変わるか（範囲の確認・変更前後のルール・差分）。保存と、保存前の差分表示で同じものを使う */
@@ -152,25 +122,18 @@ export function computeChange(ctx: Ctx, me: string, scope: Scope, rulesInput: un
 
 const revisionConflict = () => conflict("revision_conflict", "設定が他の画面で変更されました。最新の設定を読み込んでからやり直してください");
 
-export type SaveResult =
-  | { applied: true; revision: number; diff: ReturnType<typeof describeDiff> }
-  | { applied: false; pendingId: string; summary: string; diff: ReturnType<typeof describeDiff> };
+export type SaveResult = { applied: true; revision: number; summary: string; diff: ReturnType<typeof describeDiff> };
 
 /**
- * 設定を保存する。広げる変更、または forcePending（エージェントからの提案）なら確認待ちにする。
- * rules が null ならスレッドの設定を消して Project の設定に戻す
+ * 設定を保存し、すぐ適用する。rules が null ならスレッドの設定を消して Project の設定に戻す
  */
-export function saveSettings(ctx: Ctx, me: string, scope: Scope, rulesInput: unknown | null, baseRevision: number, forcePending: boolean): SaveResult {
+export function saveSettings(ctx: Ctx, me: string, scope: Scope, rulesInput: unknown | null, baseRevision: number): SaveResult {
   const { after, diff, projectRevision } = computeChange(ctx, me, scope, rulesInput);
   const payload: SettingsPayload = { scope, rules: rulesInput === null ? null : after, baseRevision, projectRevision };
-  if (diff.expands || forcePending) {
-    // 確定するときに同じ revision であることを確かめる（確認した差分と、適用する差分を揃える）
-    if (readSettings(ctx, scope).revision !== baseRevision) throw revisionConflict();
-    const summary = summarizeSettings(ctx, me, payload, diff);
-    const pendingId = createPending(ctx, me, "settings.save", payload, summary);
-    return { applied: false, pendingId, summary, diff };
-  }
-  return { applied: true, revision: applySettings(ctx, me, payload), diff };
+  const summary = summarizeSettings(ctx, me, payload, diff);
+  const revision = applySettings(ctx, me, payload);
+  audit(ctx, { actorId: me, action: "settings.save", target: scope.id, reason: diff.expands ? "expand" : "narrow_or_same" });
+  return { applied: true, revision, summary, diff };
 }
 
 function applySettings(ctx: Ctx, me: string, p: SettingsPayload, appliedPendingId?: string): number {
@@ -211,14 +174,6 @@ function supersedePending(ctx: Ctx, me: string, scope: Scope, except?: string) {
   }
 }
 
-/** 接続の承認（範囲を広げる操作）をエージェントから頼まれたとき。確認待ちにする */
-export function proposeConnectionAccept(ctx: Ctx, me: string, personId: string) {
-  const c = listConnections(ctx, me).find((x) => x.personId === personId && x.status === "pending" && x.direction === "incoming");
-  if (!c) throw notFound("承認待ちの申し込み");
-  const summary = `${c.displayName}さんからの接続の申し込みを承認`;
-  return { pendingId: createPending(ctx, me, "connection.accept", { personId } satisfies ConnectionPayload, summary), summary };
-}
-
 export function listPending(ctx: Ctx, me: string) {
   return ctx.db
     .select({ pendingId: pendingActions.id, kind: pendingActions.kind, summary: pendingActions.summary, createdAt: pendingActions.createdAt, expiresAt: pendingActions.expiresAt })
@@ -229,7 +184,7 @@ export function listPending(ctx: Ctx, me: string) {
     .filter((p) => p.expiresAt > ctx.now.toISOString());
 }
 
-/** 確認待ちを確定・取り消す。確定は設定画面（Web・MCP Apps）の本人の操作からだけ呼ぶ */
+/** 0.8 までに作られた確認待ちを確定・取り消す */
 export function decidePending(ctx: Ctx, me: string, pendingId: string, decision: "apply" | "cancel") {
   const row = ctx.db
     .select()

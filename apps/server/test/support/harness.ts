@@ -223,6 +223,7 @@ export function harness(opts: { config?: Partial<Config>; fetcher?: AppDeps["fet
 
 export const ALL = [
   "profile:read",
+  "profile:write",
   "connections:read",
   "context:read",
   "policy:read",

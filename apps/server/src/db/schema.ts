@@ -16,11 +16,20 @@ export const accounts = sqliteTable("accounts", {
   deletedAt: text("deleted_at"),
 });
 
-/** 人として表示される主体。表示名を変えても ID は変わらない */
+/**
+ * 人として表示される主体。表示名を変えても ID は変わらない。
+ * ユーザー名（handle）は重ならない名前で、フレンド申請の宛先に使う（Discord のユーザー名と同じ）。検索は完全一致だけ
+ */
 export const persons = sqliteTable("persons", {
   id: text().primaryKey(),
   accountId: text("account_id").notNull().unique(),
   displayName: text("display_name").notNull(),
+  /** 小文字・数字・_・. の 3〜32 文字。登録時に仮の名前を付け、本人が変えられる。削除後は null */
+  handle: text().unique(),
+  /** ユーザー名で検索したときに見つかるか */
+  discoverable: integer({ mode: "boolean" }).notNull().default(true),
+  /** フレンド申請を受ける相手。everyone（全員）・groups（同じグループのメンバーだけ）・nobody（受けない） */
+  friendRequests: text("friend_requests", { enum: ["everyone", "groups", "nobody"] }).notNull().default("everyone"),
   createdAt: text("created_at").notNull(),
   deletedAt: text("deleted_at"),
 });
@@ -155,8 +164,10 @@ export const invites = sqliteTable(
     inviterId: text("inviter_id").notNull(),
     kind: text({ enum: ["connection", "group"] }).notNull(),
     groupId: text("group_id"),
-    /** グループ招待で、参加してもらうグループのプロジェクト（JSON の配列） */
+    /** 使わない（グループに参加すると全チャンネルに入る）。古い招待の互換のため残す */
     groupProjectIds: text("group_project_ids").notNull().default("[]"),
+    /** フレンドを直接グループに招待したとき、招待された人。null ならリンクで渡す招待 */
+    inviteeId: text("invitee_id"),
     maxUses: integer("max_uses").notNull(),
     uses: integer().notNull().default(0),
     createdAt: text("created_at").notNull(),
@@ -182,7 +193,8 @@ export const groupMembers = sqliteTable(
   {
     groupId: text("group_id").notNull(),
     personId: text("person_id").notNull(),
-    role: text({ enum: ["owner", "member"] }).notNull(),
+    /** owner（作った人。1人）・admin（チャンネル・招待・メンバーの管理）・member */
+    role: text({ enum: ["owner", "admin", "member"] }).notNull(),
     state: text({ enum: ["active", "left", "removed"] }).notNull(),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
@@ -190,7 +202,7 @@ export const groupMembers = sqliteTable(
   (t) => [primaryKey({ columns: [t.groupId, t.personId] }), index("group_members_person").on(t.personId)],
 );
 
-/** グループの中のプロジェクト（「研究室」の「研究進捗」など）。一人が複数に参加できる */
+/** グループの中のチャンネル（「研究室」の「#研究進捗」など）。テーブル名は group_projects のまま。グループに入ると全チャンネルに入り、要らないものはミュートする */
 export const groupProjects = sqliteTable(
   "group_projects",
   {
@@ -208,6 +220,7 @@ export const groupProjectMembers = sqliteTable(
   {
     groupProjectId: text("group_project_id").notNull(),
     personId: text("person_id").notNull(),
+    /** active（受け取る）・left（ミュート。そのチャンネル宛ての近況を受け取らない） */
     state: text({ enum: ["active", "left"] }).notNull(),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),

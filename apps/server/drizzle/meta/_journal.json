@@ -15,6 +15,13 @@
       "when": 1796714213777,
       "tag": "0001_passkey_only",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796719517124,
+      "tag": "0002_friends_and_channels",
+      "breakpoints": true
     }
   ]
 }

@@ -46,7 +46,8 @@ import { SecretBox, newId } from "./lib/crypto.ts";
 import { type McpDeps, callTool, handleMcpMessage } from "./mcp/server.ts";
 import { isLoopback, isPrivateOrLoopback, normalizeIp, rateLimitKey } from "./net.ts";
 import { RateLimiter } from "./ratelimit.ts";
-import { deleteAccount, exportAccount, listAgentConnections, personOfAccount, renamePerson, revokeAgentConnection } from "./services/account.ts";
+import { deleteAccount, exportAccount, listAgentConnections, personOfAccount, revokeAgentConnection } from "./services/account.ts";
+import { updateProfile } from "./services/persons.ts";
 import type { Ctx, Principal } from "./services/context.ts";
 import type { Fetcher } from "./services/events.ts";
 import { acceptInvite, previewInvite } from "./services/invites.ts";
@@ -321,6 +322,9 @@ export function createApp(deps: AppDeps) {
       data: {
         personId: person.id,
         displayName: person.displayName,
+        handle: person.handle,
+        discoverable: person.discoverable,
+        friendRequests: person.friendRequests,
         passkeys: passkeysOf(ctx, s.accountId).map((p) => ({ id: p.id, name: p.name, createdAt: p.createdAt, lastUsedAt: p.lastUsedAt, backedUp: p.backedUp })),
         agentConnections: listAgentConnections(ctx, s.accountId),
         recentLogin: s.createdAt > new Date(ctx.now.getTime() - RECENT_LOGIN_MS).toISOString(),
@@ -330,8 +334,16 @@ export function createApp(deps: AppDeps) {
   });
   app.patch("/api/me", async (c) => {
     const s = await session(c);
-    const b = await json(c, z.strictObject({ displayName: z.string().max(100) }));
-    return c.json({ ok: true, data: renamePerson(ctxOf(c), s.personId, b.displayName) });
+    const b = await json(
+      c,
+      z.strictObject({
+        displayName: z.string().max(100).optional(),
+        handle: z.string().max(64).optional(),
+        discoverable: z.boolean().optional(),
+        friendRequests: z.enum(["everyone", "groups", "nobody"]).optional(),
+      }),
+    );
+    return c.json({ ok: true, data: updateProfile(ctxOf(c), s.personId, b) });
   });
   app.delete("/api/me/passkeys/:id", async (c) => {
     const s = await session(c);

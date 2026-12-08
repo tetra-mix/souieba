@@ -24,9 +24,10 @@ export const SCOPES = {
   "policy:read": { label: "共有設定を見る", write: false },
   "context:write": { label: "近況を送る・撤回する", write: true },
   "project:bind": { label: "会話をプロジェクトに紐づける", write: true },
-  "connections:write": { label: "友だちを招待・申し込み・ブロックする", write: true },
-  "context:share": { label: "共有範囲を広げる操作を提案する（確定はあなたが設定画面で行う）", write: true },
-  "policy:write": { label: "共有設定を変える（広げる変更は確認が必要）", write: true },
+  "profile:write": { label: "表示名・ユーザー名・見つかり方を変える", write: true },
+  "connections:write": { label: "フレンド申請・承認・ブロック、グループとチャンネルの操作、招待", write: true },
+  "context:share": { label: "共有範囲を広げる", write: true },
+  "policy:write": { label: "共有設定・プロジェクトを変える（すぐ適用されます）", write: true },
   "events:manage": { label: "新着の通知（Webhook）を購読する", write: true },
 } as const;
 export type Scope = keyof typeof SCOPES;

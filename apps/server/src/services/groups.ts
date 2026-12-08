@@ -1,6 +1,7 @@
 /**
- * 共同グループ（フラット）と、その中のプロジェクト。招待で参加し、一人が複数のプロジェクトに参加できる。
- * 名簿は同じグループの参加者だけが見られる。
+ * グループ（Discord のサーバーにあたる）と、その中のチャンネル（テーブル名は group_projects）。
+ * 招待で参加し、参加すると全チャンネルに入る。要らないチャンネルはミュートする（そのチャンネル宛ての近況を受け取らない）。
+ * ロールは owner（作った人。1人）・admin（チャンネル・招待・メンバーの管理）・member。名簿は同じグループの参加者だけが見られる。
  */
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { groupMembers, groupProjectMembers, groupProjects, groups } from "../db/schema.ts";
@@ -8,14 +9,14 @@ import { newId } from "../lib/crypto.ts";
 import { badRequest, forbidden, notFound } from "../errors.ts";
 import { audit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
-import { displayNames } from "./persons.ts";
+import { displayNames, handles } from "./persons.ts";
 import { CLASSIFICATIONS, type Classification } from "./policy-types.ts";
 import { checkName, describeReasons } from "./safety.ts";
 
 const MAX_GROUPS_PER_PERSON = 50;
 const MAX_PROJECTS_PER_GROUP = 50;
 
-/** グループを抜けた・外された人の、そのグループのプロジェクトへの参加もやめる（戻っても自動では復活しない） */
+/** グループを抜けた・外された人の、そのグループのチャンネルへの参加もやめる（戻るとすべてのチャンネルに入り直す） */
 function leaveAllProjects(ctx: Ctx, groupId: string, personId: string, now: string) {
   const pids = ctx.db.select({ id: groupProjects.id }).from(groupProjects).where(eq(groupProjects.groupId, groupId));
   ctx.db
@@ -52,8 +53,23 @@ function requireMember(ctx: Ctx, groupId: string, personId: string) {
 
 function requireOwner(ctx: Ctx, groupId: string, personId: string) {
   const m = requireMember(ctx, groupId, personId);
-  if (m.role !== "owner") throw forbidden("グループの管理者だけができる操作です");
+  if (m.role !== "owner") throw forbidden("グループのオーナーだけができる操作です");
   return m;
+}
+
+/** オーナーか管理者（チャンネル・招待・メンバーの管理ができる） */
+export function requireAdmin(ctx: Ctx, groupId: string, personId: string) {
+  const m = requireMember(ctx, groupId, personId);
+  if (m.role !== "owner" && m.role !== "admin") throw forbidden("グループのオーナーか管理者だけができる操作です");
+  return m;
+}
+
+function activeChannels(ctx: Ctx, groupId: string) {
+  return ctx.db
+    .select()
+    .from(groupProjects)
+    .where(and(eq(groupProjects.groupId, groupId), isNull(groupProjects.deletedAt)))
+    .all();
 }
 
 /** 参加中のグループの ID */
@@ -128,32 +144,77 @@ export function createGroup(ctx: Ctx, me: string, rawName: string) {
   return { groupId: id, name };
 }
 
+/** チャンネルを作る。グループの全員がそのチャンネルに入る（要らない人はミュートする） */
 export function createGroupProject(ctx: Ctx, me: string, groupId: string, rawName: string) {
-  requireOwner(ctx, groupId, me);
-  const name = validName(rawName, "プロジェクト名");
-  const count = ctx.db
-    .select({ id: groupProjects.id })
-    .from(groupProjects)
-    .where(and(eq(groupProjects.groupId, groupId), isNull(groupProjects.deletedAt)))
-    .all().length;
-  if (count >= MAX_PROJECTS_PER_GROUP) throw badRequest("limit_reached", "グループのプロジェクトの数の上限です");
+  requireAdmin(ctx, groupId, me);
+  const name = validName(rawName, "チャンネル名");
+  if (activeChannels(ctx, groupId).length >= MAX_PROJECTS_PER_GROUP) throw badRequest("limit_reached", "グループのチャンネルの数の上限です");
   const id = newId("gpj");
   const now = ctx.now.toISOString();
-  ctx.db.insert(groupProjects).values({ id, groupId, name, createdAt: now }).run();
-  setProjectParticipation(ctx, me, id, true);
+  ctx.db.transaction(() => {
+    ctx.db.insert(groupProjects).values({ id, groupId, name, createdAt: now }).run();
+    for (const personId of activeMemberIds(ctx, groupId)) {
+      ctx.db.insert(groupProjectMembers).values({ groupProjectId: id, personId, state: "active", createdAt: now, updatedAt: now }).run();
+    }
+  });
   audit(ctx, { actorId: me, action: "group_project.create", target: id });
-  return { groupProjectId: id, name };
+  return { groupProjectId: id, channelId: id, name };
+}
+
+export function renameGroup(ctx: Ctx, me: string, groupId: string, rawName: string) {
+  requireAdmin(ctx, groupId, me);
+  const name = validName(rawName, "グループ名");
+  ctx.db.update(groups).set({ name }).where(eq(groups.id, groupId)).run();
+  audit(ctx, { actorId: me, action: "group.rename", target: groupId });
+  return { groupId, name };
+}
+
+export function renameChannel(ctx: Ctx, me: string, channelId: string, rawName: string) {
+  const c = activeGroupProject(ctx, channelId);
+  if (!c) throw notFound("チャンネル");
+  requireAdmin(ctx, c.groupId, me);
+  const name = validName(rawName, "チャンネル名");
+  ctx.db.update(groupProjects).set({ name }).where(eq(groupProjects.id, channelId)).run();
+  audit(ctx, { actorId: me, action: "group_project.rename", target: channelId });
+  return { channelId, name };
+}
+
+export function deleteChannel(ctx: Ctx, me: string, channelId: string) {
+  const c = activeGroupProject(ctx, channelId);
+  if (!c) throw notFound("チャンネル");
+  requireAdmin(ctx, c.groupId, me);
+  ctx.db.update(groupProjects).set({ deletedAt: ctx.now.toISOString() }).where(eq(groupProjects.id, channelId)).run();
+  audit(ctx, { actorId: me, action: "group_project.delete", target: channelId });
+}
+
+/** ロールを変える（オーナーだけ）。admin・member の付け替えと、オーナーの譲渡 */
+export function setRole(ctx: Ctx, me: string, groupId: string, personId: string, role: "owner" | "admin" | "member") {
+  requireOwner(ctx, groupId, me);
+  if (personId === me) throw badRequest("invalid_target", "自分のロールは変えられません。オーナーを譲るときは、相手を owner にしてください");
+  requireMember(ctx, groupId, personId);
+  const now = ctx.now.toISOString();
+  const set = (pid: string, r: "owner" | "admin" | "member") =>
+    ctx.db.update(groupMembers).set({ role: r, updatedAt: now }).where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.personId, pid))).run();
+  ctx.db.transaction(() => {
+    set(personId, role);
+    if (role === "owner") {
+      // オーナーは1人。譲ったら自分は管理者になる
+      set(me, "admin");
+      ctx.db.update(groups).set({ ownerId: personId }).where(eq(groups.id, groupId)).run();
+    }
+  });
+  audit(ctx, { actorId: me, action: "group.set_role", target: groupId, reason: role });
 }
 
 export function setGroupPolicy(ctx: Ctx, me: string, groupId: string, denied: Classification[]) {
-  requireOwner(ctx, groupId, me);
+  requireAdmin(ctx, groupId, me);
   const valid = [...new Set(denied)].filter((c) => CLASSIFICATIONS.includes(c));
   ctx.db.update(groups).set({ deniedClassifications: JSON.stringify(valid) }).where(eq(groups.id, groupId)).run();
   audit(ctx, { actorId: me, action: "group.policy", target: groupId });
 }
 
-/** グループに参加する（招待の受け入れから呼ぶ）。抜けた人も招待で戻れる */
-export function joinGroup(ctx: Ctx, personId: string, groupId: string, groupProjectIds: string[]) {
+/** グループに参加する（招待の受け入れから呼ぶ）。すべてのチャンネルに入る。抜けた人も招待で戻れる */
+export function joinGroup(ctx: Ctx, personId: string, groupId: string) {
   const g = activeGroup(ctx, groupId);
   if (!g) throw notFound("グループ");
   const now = ctx.now.toISOString();
@@ -175,10 +236,7 @@ export function joinGroup(ctx: Ctx, personId: string, groupId: string, groupProj
       .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.personId, personId)))
       .run();
   }
-  for (const pid of groupProjectIds) {
-    const p = activeGroupProject(ctx, pid);
-    if (p?.groupId === groupId) setProjectParticipation(ctx, personId, pid, true);
-  }
+  for (const c of activeChannels(ctx, groupId)) setProjectParticipation(ctx, personId, c.id, true);
   audit(ctx, { actorId: personId, action: "group.join", target: groupId });
 }
 
@@ -187,7 +245,7 @@ export function leaveGroup(ctx: Ctx, me: string, groupId: string) {
   const now = ctx.now.toISOString();
   ctx.db.transaction(() => {
     if (m.role === "owner") {
-      // 管理者が抜けるときは、グループごと閉じる（Beta は管理者の引き継ぎを持たない）
+      // オーナーが抜けるときは、グループごと閉じる。残したいときは、先に setRole でオーナーを譲る
       ctx.db.update(groups).set({ deletedAt: now }).where(eq(groups.id, groupId)).run();
     }
     ctx.db
@@ -201,9 +259,11 @@ export function leaveGroup(ctx: Ctx, me: string, groupId: string) {
 }
 
 export function removeMember(ctx: Ctx, me: string, groupId: string, personId: string) {
-  requireOwner(ctx, groupId, me);
+  const mine = requireAdmin(ctx, groupId, me);
   if (personId === me) throw badRequest("invalid_target", "自分は外せません。グループを閉じるときは退出してください");
-  requireMember(ctx, groupId, personId);
+  const target = requireMember(ctx, groupId, personId);
+  // 管理者が外せるのはメンバーだけ（オーナー・ほかの管理者は外せない）
+  if (target.role === "owner" || (target.role === "admin" && mine.role !== "owner")) throw forbidden("この人は外せません");
   const now = ctx.now.toISOString();
   ctx.db.transaction(() => {
     ctx.db
@@ -216,10 +276,10 @@ export function removeMember(ctx: Ctx, me: string, groupId: string, personId: st
   audit(ctx, { actorId: me, action: "group.remove_member", target: groupId });
 }
 
-/** グループのプロジェクトへの参加・退出。参加中のグループのプロジェクトだけ */
+/** チャンネルのミュートの解除（join=true）・ミュート（join=false）。参加中のグループのチャンネルだけ */
 export function setProjectParticipation(ctx: Ctx, me: string, groupProjectId: string, join: boolean) {
   const p = activeGroupProject(ctx, groupProjectId);
-  if (!p) throw notFound("プロジェクト");
+  if (!p) throw notFound("チャンネル");
   requireMember(ctx, p.groupId, me);
   const now = ctx.now.toISOString();
   const existing = ctx.db
@@ -239,31 +299,33 @@ export function setProjectParticipation(ctx: Ctx, me: string, groupProjectId: st
   }
 }
 
-/** 参加中のグループと、その名簿・プロジェクト（設定画面用） */
+/** 参加中のグループと、その名簿・チャンネル（設定画面と AI 用） */
 export function listMyGroups(ctx: Ctx, me: string) {
   const ids = myGroupIds(ctx, me);
   if (ids.length === 0) return [];
   const gs = ctx.db.select().from(groups).where(inArray(groups.id, ids)).all();
   return gs.map((g) => {
-    const memberIds = activeMemberIds(ctx, g.id);
-    const names = displayNames(ctx, memberIds);
-    const projects = ctx.db
-      .select()
-      .from(groupProjects)
-      .where(and(eq(groupProjects.groupId, g.id), isNull(groupProjects.deletedAt)))
-      .all()
-      .map((p) => {
-        const participants = activeParticipantIds(ctx, p.id);
-        return { groupProjectId: p.id, name: p.name, joined: participants.includes(me), participantCount: participants.length };
-      });
+    const rows = ctx.db
+      .select({ personId: groupMembers.personId, role: groupMembers.role })
+      .from(groupMembers)
+      .where(and(eq(groupMembers.groupId, g.id), eq(groupMembers.state, "active")))
+      .all();
+    const names = displayNames(ctx, rows.map((r) => r.personId));
+    const hs = handles(ctx, rows.map((r) => r.personId));
+    const channels = activeChannels(ctx, g.id).map((p) => {
+      const participants = activeParticipantIds(ctx, p.id);
+      // joined は互換のため残す（muted の逆）
+      return { channelId: p.id, groupProjectId: p.id, name: p.name, muted: !participants.includes(me), joined: participants.includes(me), memberCount: participants.length };
+    });
     const role = membership(ctx, g.id, me)!.role;
     return {
       groupId: g.id,
       name: g.name,
       role,
       deniedClassifications: JSON.parse(g.deniedClassifications) as Classification[],
-      members: [...names].map(([personId, displayName]) => ({ personId, displayName })),
-      projects,
+      members: rows.filter((r) => names.has(r.personId)).map((r) => ({ personId: r.personId, displayName: names.get(r.personId)!, handle: hs.get(r.personId) ?? null, role: r.role })),
+      channels,
+      projects: channels,
     };
   });
 }

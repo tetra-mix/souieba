@@ -35,7 +35,7 @@ import { listConnections } from "./connections.ts";
 import type { Ctx } from "./context.ts";
 import { stopSubscriptionsForConnection } from "./events.ts";
 import { listMyGroups } from "./groups.ts";
-import { validDisplayName } from "./persons.ts";
+import { newHandle, updateProfile, validDisplayName } from "./persons.ts";
 import { contextHistory } from "./settings.ts";
 import { listBindings, listProjects } from "./projects.ts";
 import { readSettings } from "./policy.ts";
@@ -68,17 +68,14 @@ export function createAccount(ctx: Ctx, rawName: string, accountId = newId("acc"
   ctx.db.transaction(() => {
     if (signupInviteId && !consumeInvite(ctx, signupInviteId)) throw gone("invite_expired", "招待リンクが使えなくなりました。招待した人に新しいリンクを頼んでください");
     ctx.db.insert(accounts).values({ id: accountId, signupInviteId, createdAt: now }).run();
-    ctx.db.insert(persons).values({ id: personId, accountId, displayName, createdAt: now }).run();
+    ctx.db.insert(persons).values({ id: personId, accountId, displayName, handle: newHandle(ctx), createdAt: now }).run();
   });
   audit(ctx, { actorId: personId, action: "account.create", target: accountId });
   return { accountId, personId };
 }
 
 export function renamePerson(ctx: Ctx, personId: string, rawName: string) {
-  const displayName = validDisplayName(rawName);
-  ctx.db.update(persons).set({ displayName }).where(eq(persons.id, personId)).run();
-  audit(ctx, { actorId: personId, action: "person.rename", target: personId });
-  return { displayName };
+  return { displayName: updateProfile(ctx, personId, { displayName: rawName }).displayName };
 }
 
 export function listAgentConnections(ctx: Ctx, accountId: string) {
@@ -202,7 +199,7 @@ export function deleteAccount(ctx: Ctx, accountId: string, personId: string) {
     ctx.db.update(agentConnections).set({ revokedAt: now }).where(and(eq(agentConnections.accountId, accountId), isNull(agentConnections.revokedAt))).run();
     ctx.db.delete(passkeys).where(eq(passkeys.accountId, accountId)).run();
     ctx.db.delete(webSessions).where(eq(webSessions.accountId, accountId)).run();
-    ctx.db.update(persons).set({ displayName: "削除されたユーザー", deletedAt: now }).where(eq(persons.id, personId)).run();
+    ctx.db.update(persons).set({ displayName: "削除されたユーザー", handle: null, discoverable: false, deletedAt: now }).where(eq(persons.id, personId)).run();
     ctx.db.update(accounts).set({ deletedAt: now }).where(eq(accounts.id, accountId)).run();
   });
   audit(ctx, { actorId: personId, action: "account.delete", target: accountId });
