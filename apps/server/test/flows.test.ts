@@ -770,7 +770,7 @@ describe("フレンドとグループ（Discord 型）", () => {
 
   it("外されたメンバーはリンクでは戻れず、オーナー・管理者が名指しで招待したときだけ戻れる", async () => {
     const h = harness();
-    const { a, b, hostA, hostB } = await pair(h);
+    const { b, hostA, hostB } = await pair(h);
     const g = (await hostA.tool("souieba_group_manage", { action: "create", name: "サークル" })).data;
     const code = new URL((await hostA.tool("souieba_group_invite", { groupId: g.groupId })).data.url).hash.slice(1);
     expect((await b.api("POST", "/api/invites/accept", { code })).status).toBe(200);
