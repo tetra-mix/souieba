@@ -15,8 +15,8 @@
     "check:version": "node scripts/check-version.mjs"
   },
   "devDependencies": {
-    "@types/node": "^24",
-    "typescript": "^5.9",
-    "vitest": "^3"
+    "@types/node": "^26",
+    "typescript": "^7.0",
+    "vitest": "^5"
   }
 }
