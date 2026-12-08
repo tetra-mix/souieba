@@ -41,3 +41,17 @@ export function isPrivateOrLoopback(ip: string): boolean {
     (a === 100 && b >= 64 && b <= 127) // CGNAT
   );
 }
+
+/**
+ * 外へ送ってよいホスト名か（Webhook のコールバック・Client ID Metadata Document の取得）。
+ * IP の直書きは公開アドレスでも断り、localhost・社内向けの名前も断る。名前解決の結果までは確かめられない
+ * （Workers の fetch は Cloudflare の外の公開ネットワークにしか出ない）
+ */
+export function isPublicHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/\.$/, "");
+  if (!h || h.startsWith("[") || h.includes(":")) return false;
+  if (/^\d+(\.\d+){0,3}$/.test(h) || /^0x[0-9a-f]+$/i.test(h)) return false;
+  if (!h.includes(".")) return false;
+  if (/(^|\.)(localhost|local|internal|intranet|lan|home|corp|test|invalid|example|onion|arpa)$/.test(h)) return false;
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(h);
+}

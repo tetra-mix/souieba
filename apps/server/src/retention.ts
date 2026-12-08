@@ -1,7 +1,77 @@
+/**
+ * 保持期間の処理（毎日 cron で呼ぶ）。設計書 7 章の既定値:
+ *  Shared Context 90 日・Delivery 30 日・監査 180 日・削除したアカウントは 30 日以内に物理削除。
+ *  期限切れの確認コード・登録の途中の状態・認可コード・トークン・セッション・確認待ちも消す。
+ */
+import { and, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import type { DB } from "./db/index.ts";
-import { relayRetention } from "./services/relay.ts";
+import {
+  accounts,
+  agentConnections,
+  auditEvents,
+  authFlows,
+  bindings,
+  deliveries,
+  eventOutbox,
+  invites,
+  oauthClients,
+  oauthCodes,
+  oauthTokens,
+  pendingActions,
+  persons,
+  sharedContexts,
+  shareSettingsHistory,
+  subscriptions,
+  webSessions,
+} from "./db/schema.ts";
+import { DAY_MS } from "./lib/time.ts";
 
-/** Relay の、配送期限を過ぎたメッセージ・期限切れの接続要求・チャレンジ・セッションを物理削除する */
-export function runRetention(db: DB, now: Date): { relay: ReturnType<typeof relayRetention> } {
-  return { relay: relayRetention(db, now) };
+export const RETENTION = {
+  contextDays: 90,
+  deliveryDays: 30,
+  auditDays: 180,
+  deletedAccountDays: 30,
+  settingsHistoryDays: 180,
+};
+
+const ago = (now: Date, days: number) => new Date(now.getTime() - days * DAY_MS).toISOString();
+
+export function runRetention(db: DB, now: Date) {
+  const n = now.toISOString();
+  // DO SQLite は rowsWritten、テストの node:sqlite は changes を返す
+  const count = (r: unknown) => {
+    const x = r as { rowsWritten?: number; changes?: number } | undefined;
+    return x?.rowsWritten ?? x?.changes ?? 0;
+  };
+  return db.transaction(() => {
+    const out: Record<string, number> = {};
+    // 期限を過ぎた近況は本文を消す（配信からはすでに外れている）
+    db.update(sharedContexts).set({ body: null }).where(and(lt(sharedContexts.expiresAt, n), isNotNull(sharedContexts.body))).run();
+    db.update(deliveries).set({ renderedBody: null, status: sql`CASE WHEN ${deliveries.status} = 'pending' THEN 'skipped' ELSE ${deliveries.status} END` }).where(and(lt(deliveries.expiresAt, n), isNotNull(deliveries.renderedBody))).run();
+    out.contexts = count(db.delete(sharedContexts).where(lt(sharedContexts.createdAt, ago(now, RETENTION.contextDays))).run());
+    out.deliveries = count(db.delete(deliveries).where(lt(deliveries.createdAt, ago(now, RETENTION.deliveryDays))).run());
+    out.audit = count(db.delete(auditEvents).where(lt(auditEvents.createdAt, ago(now, RETENTION.auditDays))).run());
+    db.delete(shareSettingsHistory).where(lt(shareSettingsHistory.createdAt, ago(now, RETENTION.settingsHistoryDays))).run();
+    db.delete(authFlows).where(lt(authFlows.expiresAt, n)).run();
+    db.delete(oauthCodes).where(lt(oauthCodes.expiresAt, n)).run();
+    db.delete(oauthTokens).where(or(lt(oauthTokens.expiresAt, n), lt(oauthTokens.revokedAt, ago(now, 1)))).run();
+    db.delete(webSessions).where(lt(webSessions.expiresAt, n)).run();
+    db.update(pendingActions).set({ status: "expired" }).where(and(eq(pendingActions.status, "pending"), lt(pendingActions.expiresAt, n))).run();
+    db.delete(pendingActions).where(lt(pendingActions.createdAt, ago(now, 30))).run();
+    db.update(subscriptions).set({ status: "stopped", updatedAt: n }).where(and(eq(subscriptions.status, "active"), lt(subscriptions.expiresAt, n))).run();
+    db.delete(subscriptions).where(and(eq(subscriptions.status, "stopped"), lt(subscriptions.updatedAt, ago(now, 30)))).run();
+    db.delete(eventOutbox).where(and(inArray(eventOutbox.status, ["sent", "failed", "dropped"]), lt(eventOutbox.createdAt, ago(now, 7)))).run();
+    db.delete(invites).where(lt(invites.expiresAt, ago(now, 30))).run();
+    db.delete(bindings).where(lt(bindings.deletedAt, ago(now, 30))).run();
+    // 接続のない DCR のクライアントは 30 日で消す
+    db.run(
+      sql`DELETE FROM ${oauthClients} WHERE ${oauthClients.createdAt} < ${ago(now, 30)} AND NOT EXISTS (SELECT 1 FROM ${agentConnections} WHERE ${agentConnections.clientId} = ${oauthClients.id} AND ${agentConnections.revokedAt} IS NULL)`,
+    );
+    // 削除したアカウント: 匿名化した行も期限で消す（監査の actor_id は ID のまま残る）
+    const old = ago(now, RETENTION.deletedAccountDays);
+    db.delete(persons).where(lt(persons.deletedAt, old)).run();
+    out.accounts = count(db.delete(accounts).where(lt(accounts.deletedAt, old)).run());
+    db.delete(agentConnections).where(lt(agentConnections.revokedAt, ago(now, 90))).run();
+    return out;
+  });
 }

@@ -1,7 +1,7 @@
 name: CI
 
-# dev・main への PR と push で、バージョンの揃い・型チェック・テスト・CLI とサイトのビルドを確かめる。
-# Release ワークフローも同じ確認をするが、main に入る前に落ちるほうが直しやすいので、PR の段階でも走らせる。
+# dev・main への PR と push で、バージョンの揃い・型チェック・テスト・生成物・Web 画面と Worker のビルド・サイトのビルドを確かめる。
+# Server・Release ワークフローも同じ確認をするが、main に入る前に落ちるほうが直しやすいので、PR の段階でも走らせる。
 
 on:
   pull_request:
@@ -31,6 +31,9 @@ jobs:
       # schema.ts・wrangler.toml を変えたのに、マイグレーションと Worker の型を作り直し忘れていないか
       - run: ./scripts/check-generated.sh
       - run: pnpm test
-      - run: pnpm build:cli
+      # Worker は apps/web/dist を Static Assets として配るので、先に Web 画面をビルドする
+      - run: pnpm build:web
+      # 実際にはデプロイせず、Worker を Web 画面込みでバンドルできるかだけを確かめる（Cloudflare の認証は要らない）
+      - run: pnpm --filter @souieba/server check:bundle
       # サイトのビルドは数秒で済むので、apps/site を変えていない PR でも毎回確かめる
       - run: pnpm --filter @souieba/site build

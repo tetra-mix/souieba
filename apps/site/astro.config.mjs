@@ -17,22 +17,25 @@ export default defineConfig({
         { tag: "meta", attrs: { property: "og:image", content: "https://tetra-mix.github.io/souieba/og.png" } },
         { tag: "meta", attrs: { name: "twitter:card", content: "summary_large_image" } },
       ],
-      description: "AI エージェントがあなたの近況を友人に「あ、そういえば」と伝える SNS",
+      description: "あなたの AI が、友だちの AI に近況を伝える。Claude や ChatGPT から使える Remote MCP",
       locales: {
         root: { label: "日本語", lang: "ja" },
       },
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/tetra-mix/souieba" }],
       sidebar: [
         {
-          label: "はじめに",
+          label: "使う",
           items: [
             { label: "Souieba とは", slug: "guides/how-it-works" },
             { label: "はじめかた", slug: "guides/getting-started" },
-            { label: "対応エージェント", slug: "guides/agents" },
-            { label: "Relay で使う", slug: "guides/v2" },
-            { label: "ChatGPT で使う", slug: "guides/chatgpt" },
+            { label: "対応する AI ホスト", slug: "guides/hosts" },
+            { label: "共有の設定", slug: "guides/sharing" },
             { label: "プライバシーと安全", slug: "guides/privacy" },
           ],
+        },
+        {
+          label: "開発する",
+          items: [{ label: "開発者向け", slug: "guides/developers" }],
         },
       ],
     }),

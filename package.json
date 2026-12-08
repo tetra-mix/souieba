@@ -7,22 +7,15 @@
     "node": ">=24"
   },
   "scripts": {
-    "typecheck": "tsc -b && tsc -p apps/server/tsconfig.worker.json",
+    "typecheck": "tsc -b && tsc -p apps/server/tsconfig.worker.json && tsc -p apps/web/tsconfig.json",
     "test": "vitest run",
-    "server": "tsx apps/server/src/main.ts",
-    "admin": "tsx apps/server/src/admin-cli.ts",
-    "souieba": "tsx apps/cli/src/main.ts",
-    "build:server": "pnpm --filter @souieba/server build",
-    "build:cli": "pnpm --filter souieba build",
+    "build:web": "pnpm --filter @souieba/web build",
+    "dev": "pnpm --filter @souieba/server dev",
+    "deploy": "pnpm build:web && pnpm --filter @souieba/server run deploy:worker",
     "check:version": "node scripts/check-version.mjs"
   },
   "devDependencies": {
-    "@hpke/chacha20poly1305": "^1.8.0",
-    "@hpke/core": "^1.9.0",
-    "@hpke/dhkem-x25519": "^1.8.0",
     "@types/node": "^24",
-    "esbuild": "^0.25",
-    "tsx": "^4",
     "typescript": "^5.9",
     "vitest": "^3"
   }

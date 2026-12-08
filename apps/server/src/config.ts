@@ -1,60 +1,63 @@
 import { z } from "zod";
+import { fromB64 } from "./lib/crypto.ts";
 import { isLoopback } from "./net.ts";
 
 const EnvSchema = z.object({
-  SOUIEBA_PUBLIC_URL: z.string().url(),
-  SOUIEBA_BIND: z.string().default("127.0.0.1"),
-  PORT: z.coerce.number().int().min(1).max(65535).default(8080),
-  SOUIEBA_TRUST_PROXY: z.enum(["loopback", "private", "none"]).default("loopback"),
-  SOUIEBA_DATA_DIR: z.string().default("/data"),
-  SOUIEBA_POST_GRACE_MINUTES: z.coerce.number().int().min(0).default(10),
+  SOUIEBA_PUBLIC_URL: z.url(),
   SOUIEBA_LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
-  /** v2 の Relay（/v2/*）。open なら誰でもPersonを登録できる（アカウントは要らない）。off なら閉じる */
-  SOUIEBA_RELAY: z.enum(["open", "off"]).default("open"),
-  SOUIEBA_MAX_RELAY_AGENTS: z.coerce.number().int().min(1).default(1000),
+  /** 保存時の暗号化（Webhook の署名用の秘密）と MCP セッション ID の署名に使う鍵。32 バイトの base64。wrangler secret で入れる */
+  SOUIEBA_SECRET_KEY: z.string().min(1),
+  /** 新規登録。open は誰でも、invite は招待リンクからだけ（最初の1人を除く）、closed は止める */
+  SOUIEBA_REGISTRATION: z.enum(["open", "invite", "closed"]).default("open"),
+  SOUIEBA_MAX_ACCOUNTS: z.coerce.number().int().min(1).default(1000),
 });
 
 export type Config = {
   publicUrl: string;
-  bind: string;
-  port: number;
-  /** X-Forwarded-For を信頼する直前の接続元。private は Docker のブリッジ上のリバースプロキシ用 */
-  trustProxy: "loopback" | "private" | "none";
-  dataDir: string;
-  postGraceMs: number;
+  /** WebAuthn の RP ID（公開 URL のホスト名） */
+  rpId: string;
+  /** Remote MCP のエンドポイント（OAuth の resource / audience） */
+  mcpUrl: string;
   logLevel: "debug" | "info" | "warn" | "error";
-  /** v2 の Relay（docs/design/server.md） */
-  relay: { enabled: boolean; maxAgents: number };
+  secretKey: Uint8Array;
+  registration: "open" | "invite" | "closed";
+  maxAccounts: number;
+  /** http://localhost で動かしている（Cookie の Secure・__Host- を外す） */
+  insecureDev: boolean;
 };
 
 export class ConfigError extends Error {}
 
-/**
- * 環境変数を検証する。サーバはインターネットに公開する前提で、通信路は https にする。
- * http は、手元で動かす開発用（PUBLIC_URL がループバック）のときだけ許す。
- */
-export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
+/** 環境変数を検証する。公開するときは https にする。http は手元で動かす開発用（localhost）のときだけ許す */
+export function loadConfig(env: Record<string, string | undefined>): Config {
   const parsed = EnvSchema.safeParse(env);
   if (!parsed.success) {
     const msg = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("\n  ");
     throw new ConfigError(`設定が不正です:\n  ${msg}`);
   }
   const e = parsed.data;
-
   const url = new URL(e.SOUIEBA_PUBLIC_URL);
   const host = url.hostname.replace(/^\[|\]$/g, "");
-  if (url.protocol !== "https:" && !(host === "localhost" || isLoopback(host))) {
-    throw new ConfigError("SOUIEBA_PUBLIC_URL は https にしてください（http は手元で動かす開発用の localhost / 127.0.0.1 だけ）。");
+  const local = host === "localhost" || isLoopback(host);
+  if (url.protocol !== "https:" && !local) {
+    throw new ConfigError("SOUIEBA_PUBLIC_URL は https にしてください（http は手元で動かす開発用の localhost だけ）。");
   }
+  let secretKey: Uint8Array;
+  try {
+    secretKey = fromB64(e.SOUIEBA_SECRET_KEY);
+  } catch {
+    throw new ConfigError("SOUIEBA_SECRET_KEY は base64 にしてください（openssl rand -base64 32）。");
+  }
+  if (secretKey.length !== 32) throw new ConfigError("SOUIEBA_SECRET_KEY は 32 バイトにしてください（openssl rand -base64 32）。");
 
   return {
     publicUrl: url.origin,
-    bind: e.SOUIEBA_BIND,
-    port: e.PORT,
-    trustProxy: e.SOUIEBA_TRUST_PROXY,
-    dataDir: e.SOUIEBA_DATA_DIR,
-    postGraceMs: e.SOUIEBA_POST_GRACE_MINUTES * 60_000,
+    rpId: url.hostname,
+    mcpUrl: `${url.origin}/mcp`,
     logLevel: e.SOUIEBA_LOG_LEVEL,
-    relay: { enabled: e.SOUIEBA_RELAY === "open", maxAgents: e.SOUIEBA_MAX_RELAY_AGENTS },
+    secretKey,
+    registration: e.SOUIEBA_REGISTRATION,
+    maxAccounts: e.SOUIEBA_MAX_ACCOUNTS,
+    insecureDev: url.protocol === "http:",
   };
 }

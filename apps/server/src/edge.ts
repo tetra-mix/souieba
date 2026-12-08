@@ -1,46 +1,53 @@
 /**
  * Workers の入口で、Durable Object に渡す前に弾く検査。
- * Durable Object へのリクエストはアカウント全体の無料枠・課金に数えられるので、明らかに通らない要求はここで返す。
- * トークンの検証やレート制限の本体は、今までどおり Durable Object の中（app.ts）で行う。
+ * Durable Object へのリクエストは課金・無料枠に数えられるので、明らかに通らない要求はここで返す。
+ * トークンの検証・CSRF の検査の本体は Durable Object の中（app.ts）で行う。
  */
 import { getPath } from "hono/utils/url";
-import { POST_BODY_LIMIT, PUBLIC_ROUTES } from "./app.ts";
-import { bearerToken } from "./crypto.ts";
 
-const json = (status: number, code: string, message: string) =>
-  new Response(JSON.stringify({ error: { code, message } }), {
+/** Durable Object（app.ts）で捌く経路。それ以外は Static Assets（Web 画面）に回す */
+export function isDynamicPath(path: string): boolean {
+  return (
+    path === "/healthz" ||
+    path === "/mcp" ||
+    path.startsWith("/api/") ||
+    path.startsWith("/.well-known/oauth-") ||
+    path === "/oauth/register" ||
+    path === "/oauth/token" ||
+    path === "/oauth/revoke"
+  );
+}
+
+/** 本文の上限（Durable Object の中でも読みながら数える） */
+const MAX_BODY = 64 * 1024;
+
+const json = (status: number, code: string, message: string, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify({ ok: false, error: { code, message } }), {
     status,
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
+    headers: { "content-type": "application/json", "cache-control": "no-store", ...headers },
   });
 
 /** 通してよければ null、弾くならそのレスポンスを返す */
-export function edgeGuard(req: Request): Response | null {
-  // Hono のルーティングと同じく % をデコードしたパスで判定する（/v2/auth/ch%61llenge を公開ルートとして数えるため）
+export function edgeGuard(req: Request, publicUrl: string): Response | null {
   const path = getPath(req);
   if (!clientIp(req)) return json(400, "bad_request", "送信元が分かりません");
-  if (path !== "/healthz" && !path.startsWith("/v2/")) return json(404, "not_found", "Not Found");
-  // Content-Length がない（chunked・HTTP/2 などの）要求は、Durable Object の中（app.ts の bodyLimit）で読みながら数えて打ち切る
-  if (Number(req.headers.get("content-length") ?? 0) > POST_BODY_LIMIT) {
-    return json(413, "payload_too_large", "リクエストが大きすぎます");
-  }
-  // HEAD は GET と同じ扱い（Hono も GET のルートで応答する）
-  const method = req.method === "HEAD" ? "GET" : req.method;
-  const isPublic = PUBLIC_ROUTES.includes(`${method} ${path}`);
-  if (!isPublic && bearerToken(req.headers.get("authorization")) === null) {
-    return json(401, "unauthorized", "認証に失敗しました");
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return json(413, "payload_too_large", "リクエストが大きすぎます");
+  // トークンのない MCP 要求は、Durable Object を起こさずに 401（OAuth の発見に要る WWW-Authenticate を付ける）
+  if (path === "/mcp" && req.method === "POST" && !/^Bearer\s+\S+$/.test(req.headers.get("authorization") ?? "")) {
+    return json(401, "unauthorized", "認証が必要です", {
+      "www-authenticate": `Bearer resource_metadata="${publicUrl}/.well-known/oauth-protected-resource/mcp"`,
+    });
   }
   return null;
 }
 
-/**
- * 送信元 IP。Cloudflare が付ける CF-Connecting-IP はクライアントが偽れない。
- * Cloudflare を通った要求には必ず付くので、ない要求は入口（edgeGuard）で弾き、全員が同じキーを共有しないようにする
- */
+/** 送信元 IP。Cloudflare が付ける CF-Connecting-IP はクライアントが偽れない */
 export function clientIp(req: Request): string {
   return req.headers.get("cf-connecting-ip") ?? "";
 }
 
-/** 認証なしで呼べる POST（端末の登録・認証の開始など）。総当たりの対象なので、入口で別に厳しく数える */
-export function isPublicPost(req: Request): boolean {
-  return req.method === "POST" && PUBLIC_ROUTES.includes(`POST ${getPath(req)}`);
+/** 総当たりの対象になる経路（メール確認・Passkey・招待・OAuth）。入口で別に厳しく数える */
+export function isAuthPath(req: Request): boolean {
+  const path = getPath(req);
+  return req.method === "POST" && (path.startsWith("/api/passkey/") || path.startsWith("/api/invites/") || path.startsWith("/oauth/"));
 }
