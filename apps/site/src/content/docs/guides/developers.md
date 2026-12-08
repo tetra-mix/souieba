@@ -22,27 +22,32 @@ description: Remote MCP のツール、OAuth、MCP Events の仕様。
 | scope | できること |
 |---|---|
 | `profile:read` | 自分のプロフィール、Events の対応状況 |
-| `connections:read` | 友だちとグループを見る |
+| `profile:write` | 表示名・ユーザー名・見つかり方を変える |
+| `connections:read` | フレンドとグループを見る、ユーザー名で人を探す |
 | `context:read` | 届いた近況を受け取る |
 | `policy:read` | 共有設定を見る、設定画面を開く |
 | `context:write` | 近況を送る・撤回する、受け取った近況を「伝えた」と記録する |
 | `project:bind` | 会話をプロジェクトに紐づける |
-| `connections:write` | 友だちを招待・申し込み・ブロックする |
-| `context:share` | 共有範囲を広げる操作を提案する |
-| `policy:write` | 共有設定を変える（広げる変更は確認待ちになる） |
+| `connections:write` | フレンド申請・承認・ブロック、グループとチャンネルの操作、招待 |
+| `context:share` | 共有範囲を広げる |
+| `policy:write` | 共有設定・プロジェクトを変える（すぐ適用される） |
 | `events:manage` | Webhook を購読する |
 
 ## ツール
 
 | ツール | 説明 |
 |---|---|
-| `souieba_project_bind` | 会話をプロジェクトに紐づけ、`bindingId` を返す。`workKey` に会話を識別する値を渡す |
+| `souieba_project_bind` | 会話をプロジェクトに紐づけ、`bindingId` を返す。`workKey` に会話を識別する値を渡す。`shareTo` でフレンド・チャンネル・グループへの共有も同時に始める |
+| `souieba_project_manage` | プロジェクトの作成・名前の変更・削除・紐づけの解除 |
 | `souieba_context_create` | 近況（1〜2文、280字まで）を送る。宛先はサーバが共有設定から決める。`idempotencyKey` で再送を1つにまとめる |
 | `souieba_context_get` | 届いた近況のうち、まだ伝えていない先頭の1件を返し、5分間ほかのホストに渡さない |
 | `souieba_context_ack` | 受け取った近況を主人に伝えたあとに呼び、伝達済みにする（同じ近況はもう返らない） |
-| `souieba_context_revoke` | 送った近況を撤回する |
-| `souieba_connections_list` / `souieba_connection_request` / `souieba_connection_respond` | 友だちの一覧・申し込み・応答。承認は確認待ちになる |
-| `souieba_policy_get` / `souieba_policy_propose` | 共有設定を見る・変更を提案する（提案は確認待ち） |
+| `souieba_context_revoke` / `souieba_context_history` | 送った近況を撤回する・送った近況の履歴を見る |
+| `souieba_profile_get` / `souieba_profile_update` | 表示名・ユーザー名（@handle）・検索で見つかるか・申請を受ける相手 |
+| `souieba_people_find` | ユーザー名の完全一致で人を探す |
+| `souieba_connections_list` / `souieba_friend_request` / `souieba_friend_respond` | フレンドとグループの一覧・フレンド申請（未登録の人には招待リンク）・承認・拒否・ブロック・解除 |
+| `souieba_group_manage` / `souieba_group_invite` / `souieba_group_invite_respond` / `souieba_invite_revoke` | グループ（Discord のサーバーにあたる）とチャンネル・ミュート・ロール、招待、届いた招待への参加、招待の取り消し |
+| `souieba_policy_get` / `souieba_policy_set` | 共有設定を見る・変える（すぐ適用される） |
 | `souieba_settings_open` | 設定画面（MCP Apps の `ui://souieba/settings.html`）を開く |
 | `souieba_events_capabilities` | Events（Webhook）の対応状況 |
 
