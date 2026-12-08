@@ -7,6 +7,7 @@
  */
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { cors } from "hono/cors";
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
 import { z } from "zod";
 import {
@@ -82,6 +83,8 @@ export const PUBLIC_PATHS = [
   "/.well-known/oauth-protected-resource",
   "/.well-known/oauth-protected-resource/mcp",
   "/.well-known/oauth-authorization-server",
+  "/.well-known/oauth-authorization-server/mcp",
+  "/.well-known/openid-configuration",
   "/oauth/register",
   "/oauth/token",
   "/oauth/revoke",
@@ -115,7 +118,8 @@ export function createApp(deps: AppDeps) {
     wakeOutbox: deps.wakeOutbox ?? (() => {}),
   });
 
-  const app = new Hono<Env>();
+  // /mcp/ のように末尾に / を付けて登録するホストもあるので、末尾の / は区別しない
+  const app = new Hono<Env>({ strict: false });
 
   app.onError((err, c) => {
     if (err instanceof ApiError) {
@@ -153,11 +157,29 @@ export function createApp(deps: AppDeps) {
 
   app.get("/healthz", (c) => c.json({ ok: true, version: VERSION }));
 
+  // ブラウザの中で動く MCP クライアント（MCP Inspector など）のため、ホストが呼ぶ経路は CORS を開ける。
+  // Cookie は使わず、トークンは Authorization ヘッダで受けるので、どのオリジンから呼ばれても困らない
+  const hostCors = cors({
+    origin: "*",
+    allowMethods: ["GET", "POST", "DELETE", "OPTIONS"],
+    allowHeaders: ["Authorization", "Content-Type", "Accept", "Mcp-Session-Id", "Mcp-Protocol-Version", "Last-Event-ID"],
+    exposeHeaders: ["Mcp-Session-Id", "WWW-Authenticate", "X-Request-Id"],
+    maxAge: 86400,
+  });
+  app.use("/mcp", hostCors);
+  app.use("/oauth/*", hostCors);
+  app.use("/.well-known/*", hostCors);
+
   // ---- OAuth メタデータ ----
   const prm = (c: Context<Env>) => c.json(protectedResourceMetadata(ctxOf(c)));
+  const asm = (c: Context<Env>) => c.json(authorizationServerMetadata(ctxOf(c)));
   app.get("/.well-known/oauth-protected-resource", prm);
   app.get("/.well-known/oauth-protected-resource/mcp", prm);
-  app.get("/.well-known/oauth-authorization-server", (c) => c.json(authorizationServerMetadata(ctxOf(c))));
+  app.get("/.well-known/oauth-authorization-server", asm);
+  // issuer ではなく MCP の URL からメタデータの場所を組み立てるホストのため
+  app.get("/.well-known/oauth-authorization-server/mcp", asm);
+  // OpenID Connect には対応しない。画面の HTML が返らないよう、JSON の 404 にする（ホストは RFC 8414 のメタデータに戻る）
+  app.get("/.well-known/openid-configuration", (c) => c.json({ error: "not_found", error_description: "OpenID Connect には対応していません" }, 404));
 
   // ---- OAuth エンドポイント（MCP ホストが呼ぶ。Cookie は使わない） ----
   app.use("/oauth/*", bodyLimit(API_BODY_LIMIT), limit("auth"));
@@ -170,7 +192,7 @@ export function createApp(deps: AppDeps) {
     return oauthJson(c, registerClient(ctxOf(c), body), 201);
   });
   app.post("/oauth/token", async (c) => {
-    const form = await formBody(c);
+    const form = withBasicClient(await formBody(c), c.req.header("authorization"));
     return oauthJson(c, await tokenRequest(ctxOf(c), form, fetchFn));
   });
   app.post("/oauth/revoke", async (c) => {
@@ -185,6 +207,13 @@ export function createApp(deps: AppDeps) {
     return c.json({ ok: false, error: { code: "method_not_allowed", message: "POST だけに対応しています" } }, 405);
   });
   app.post("/mcp", async (c) => {
+    // text/event-stream だけを受け付けるホストには、同じ応答を SSE の1イベントにして返す
+    const accept = c.req.header("accept") ?? "";
+    const sseOnly = accept.includes("text/event-stream") && !accept.includes("application/json") && !accept.includes("*/*");
+    const reply = (body: unknown, status: 200 | 400 = 200) =>
+      sseOnly
+        ? c.body(`event: message\ndata: ${JSON.stringify(body)}\n\n`, status, { "Content-Type": "text/event-stream" })
+        : c.json(body as object, status);
     const ctx = ctxOf(c);
     const principal = await authenticateBearer(ctx, c.req.header("authorization"));
     if (!principal) {
@@ -198,20 +227,35 @@ export function createApp(deps: AppDeps) {
     } catch {
       return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
     }
-    if (Array.isArray(msg) || !msg || typeof msg !== "object" || (msg as { jsonrpc?: unknown }).jsonrpc !== "2.0" || typeof (msg as { method?: unknown }).method !== "string") {
-      // レスポンス（サーバからの要求への返事）は受け付けるだけ
-      if (msg && typeof msg === "object" && !Array.isArray(msg) && ("result" in msg || "error" in msg)) return c.body(null, 202);
-      return c.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } }, 400);
-    }
+    const headers = { session: c.req.header("mcp-session-id"), protocolVersion: c.req.header("mcp-protocol-version") };
+    const isRequest = (m: unknown): m is { jsonrpc: "2.0"; method: string } =>
+      !!m && typeof m === "object" && !Array.isArray(m) && (m as { jsonrpc?: unknown }).jsonrpc === "2.0" && typeof (m as { method?: unknown }).method === "string";
+    // レスポンス（サーバからの要求への返事）は受け付けるだけ
+    const isResponse = (m: unknown) => !!m && typeof m === "object" && !Array.isArray(m) && ("result" in m || "error" in m);
+    const invalid = { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } };
     try {
-      const out = await handleMcpMessage(ctx, mcpDeps, principal, msg as never, {
-        session: c.req.header("mcp-session-id"),
-        protocolVersion: c.req.header("mcp-protocol-version"),
-      });
+      // 2025-03-26 の作法のホストは、複数のメッセージを配列（バッチ）でまとめて送ることがある
+      if (Array.isArray(msg)) {
+        if (msg.length === 0 || msg.length > 20) return reply(invalid, 400);
+        const results: unknown[] = [];
+        for (const m of msg) {
+          if (isResponse(m)) continue;
+          if (!isRequest(m)) {
+            results.push(invalid);
+            continue;
+          }
+          if ((m as { method: string }).method === "initialize") return reply(invalid, 400);
+          const out = await handleMcpMessage(ctx, mcpDeps, principal, m as never, headers);
+          if (out) results.push(out.body);
+        }
+        return results.length ? reply(results) : c.body(null, 202);
+      }
+      if (!isRequest(msg)) return isResponse(msg) ? c.body(null, 202) : reply(invalid, 400);
+      const out = await handleMcpMessage(ctx, mcpDeps, principal, msg as never, headers);
       if (!out) return c.body(null, 202);
       if (out.sessionId) c.header("Mcp-Session-Id", out.sessionId);
       // 新しい作法（2026-07-28）では、_meta の不足・未対応の版は HTTP 400 で返す
-      return c.json(out.body as object, out.status === 400 ? 400 : 200);
+      return reply(out.body, out.status === 400 ? 400 : 200);
     } catch (e) {
       if (e instanceof ApiError && e.code === "insufficient_scope") {
         c.header("WWW-Authenticate", wwwAuthenticate(ctx, { error: "insufficient_scope", scope: String(e.details?.scope ?? "") }));
@@ -430,14 +474,45 @@ export function createApp(deps: AppDeps) {
   return app;
 }
 
+/**
+ * トークン・失効の要求の本文。仕様は application/x-www-form-urlencoded だが、JSON で送るホストもあるので両方受ける
+ */
 async function formBody(c: Context<Env>): Promise<Record<string, string>> {
-  const type = c.req.header("content-type") ?? "";
+  const type = (c.req.header("content-type") ?? "").toLowerCase();
+  const out: Record<string, string> = {};
+  if (type.startsWith("application/json")) {
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new OAuthError("invalid_request", "本文が不正です");
+    for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
+      if (typeof v === "string") out[k] = v;
+      else if (typeof v === "number") out[k] = String(v);
+    }
+    return out;
+  }
   if (!type.startsWith("application/x-www-form-urlencoded")) throw new OAuthError("invalid_request", "application/x-www-form-urlencoded で送ってください");
   const params = new URLSearchParams(await c.req.text());
-  const out: Record<string, string> = {};
   for (const [k, v] of params) {
     if (k in out) throw new OAuthError("invalid_request", `${k} が重複しています`);
     out[k] = v;
   }
   return out;
+}
+
+/**
+ * client_secret_basic で送ってくるホストのため、Authorization: Basic の client_id を本文に補う。
+ * 公開クライアントなので、秘密（パスワード部分）は見ない。本文の client_id と食い違えば断る
+ */
+function withBasicClient(form: Record<string, string>, header: string | undefined): Record<string, string> {
+  const m = /^Basic\s+([A-Za-z0-9+/=]+)\s*$/i.exec(header ?? "");
+  if (!m) return form;
+  let id: string;
+  try {
+    const decoded = atob(m[1]!);
+    const i = decoded.indexOf(":");
+    id = decodeURIComponent(i < 0 ? decoded : decoded.slice(0, i));
+  } catch {
+    throw new OAuthError("invalid_client", "Authorization ヘッダが不正です", 401);
+  }
+  if (form.client_id && form.client_id !== id) throw new OAuthError("invalid_client", "client_id が食い違っています", 401);
+  return { ...form, client_id: id };
 }

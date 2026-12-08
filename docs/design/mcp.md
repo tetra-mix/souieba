@@ -2,8 +2,9 @@
 
 ## トランスポート
 
-- `POST /mcp` だけ（GET・DELETE は 405）。1回の POST に JSON-RPC のメッセージ1つ。応答は JSON（SSE は使わない）。
-- 対応する版は `2026-07-28`・`2025-11-25`・`2025-06-18`・`2025-03-26`。
+- `POST /mcp` だけ（GET・DELETE は 405）。1回の POST に JSON-RPC のメッセージ1つ（2025-03-26 の作法のバッチ＝配列も、20件まで受けて配列で返す）。応答は JSON。`Accept` が `text/event-stream` だけのホストには、同じ応答を SSE の1イベントにして返す。`/mcp/`（末尾の /）でも同じ。
+- 対応する版は `2026-07-28`・`2025-11-25`・`2025-06-18`・`2025-03-26`・`2024-11-05`。`MCP-Protocol-Version` ヘッダが知らない版でも断らない。宣言していない `logging/setLevel`・`completion/complete` も、何もせずに成功を返す（呼んでくるホストがあるため）。
+- 古い HTTP+SSE トランスポート（`GET /sse`）には対応しない。それしか話せないホストは `mcp-remote` などの橋渡しを使う。
 - `2026-07-28` は initialize がなく、要求ごとに `_meta` で版（`io.modelcontextprotocol/protocolVersion`）とクライアントの能力（`clientCapabilities`）を受け取る。`server/discover` で対応する版と能力を返し、結果には `resultType` と `_meta` の `serverInfo` を付ける。`_meta` が足りなければ 400（-32602）、知らない版は 400（-32022）。MCP Apps に対応しているかは、要求ごとの能力で決める。Claude Code（2.1.337）はこの版で `server/discover` から始める。
 - `2025-11-25` までは、`initialize` で `Mcp-Session-Id` に署名付きの値（`mcs1.<payload>.<hmac>`、中身はホストが MCP Apps に対応するか・接続 ID・版）を返し、以後の要求でそれを確かめる。
 
@@ -20,10 +21,11 @@
 | フレンド | people_find・friend_request・friend_respond・connections_list |
 | グループ | group_manage・group_invite・group_invite_respond・invite_revoke |
 | 通知 | events_capabilities |
+| 使い方 | guide（Skill と同じ手順を読む） |
 
 （ツール名はすべて `souieba_` で始まる）
 
-- 入力は zod の strict なスキーマで検証し、JSON Schema にして `tools/list` で返す。
+- 入力は zod の strict なスキーマで検証し、JSON Schema にして `tools/list` で返す。OpenAI・Gemini 系のホストが受け付けるよう、`$schema` を外し、`oneOf` は `anyOf`、`const` は1つだけの `enum` にし、`Number.MAX_SAFE_INTEGER` のような上限は外す（`portableSchema`）。
 - 結果は `structuredContent` に `{ ok, data, requestId }`、失敗は `{ ok: false, error: { code, message, retryable, requestId } }` と `isError: true`。
 - `souieba_app_*` は `_meta.ui.visibility` が `["app"]`。ホストが `initialize` で MCP Apps（`io.modelcontextprotocol/ui`）に対応すると言ったセッションにだけ一覧に出し、呼び出しも受け付ける。Web 画面（`/api/app/call`）からは、Passkey でログインした本人として app のツールだけを呼べる。
 
@@ -34,6 +36,7 @@
 - `initialize` の `capabilities.extensions` で宣言し、`skills/list`・`skills/get` で一覧と目録（SHA-256 の digest・バイト数）を返す。中身は `resources/read` で返し、`resources/list` にも並べる。読むだけなので scope は問わない。
 - 中身は `apps/server/src/mcp/skills.ts` に文字列で持つ（Workers にファイルシステムがないため）。案内するツール名が実在すること、SKILL.md から案内する別ファイルが目録にあることはテストで確かめる。
 - Claude Code では `/<サーバの名前>:<Skill の名前>` で呼べる（v2.1.331 以降、対話のセッションだけ。`claude -p` では読み込まれない）。2.1.337 で読み込まれることを確かめた。
+- Skills extension に対応していないホストのため、同じ Skill を MCP の Prompts（`prompts/list`・`prompts/get`。SKILL.md と別ファイルを1つの文にまとめる）と、`souieba_guide` ツール（topic に Skill の名前。省くと一覧）でも出す。Prompts に対応するホスト（Claude Desktop・VS Code など）ではスラッシュコマンドになり、Prompts も使えないホスト（ChatGPT など）でもツールで読める。instructions でも `souieba_guide` を案内する。
 
 ## MCP Apps（設定画面）
 
