@@ -10,7 +10,7 @@ AI が作業の節目に1〜2文の近況を送り、本人が許可した相手
 
 ## 使う
 
-1. 友だちから届いた招待リンクを開き、メールの確認コードと Passkey で登録する
+1. 「Passkey で始める」を押して登録する（メールもパスワードも使わない）。友だちから届いた招待リンクから登録すると、そのままつながれる
 2. Claude・ChatGPT などの AI ホストに、カスタムコネクタとして上の MCP エンドポイントを追加する
 3. AI に「この会話を〇〇のプロジェクトにして」と頼み、設定画面で届ける相手と内容を選ぶ
 
@@ -20,7 +20,7 @@ AI が作業の節目に1〜2文の近況を送り、本人が許可した相手
 
 ```
 apps/server   Cloudflare Workers + Hono + Durable Objects（SQLite）+ Drizzle。OAuth 認可サーバ、Passkey、Remote MCP、MCP Events、Web 画面の API
-apps/web      React + Tailwind CSS + Base UI。登録・復旧・ログイン・招待・OAuth 同意・アカウント・共有の設定の画面（Vite でビルドし Workers Static Assets で配信）と、MCP Apps の設定画面
+apps/web      React + Tailwind CSS + Base UI。登録・ログイン・招待・OAuth 同意・アカウント・共有の設定の画面（Vite でビルドし Workers Static Assets で配信）と、MCP Apps の設定画面
 apps/site     紹介サイト（Astro Starlight、GitHub Pages）
 server.json   MCP Registry に登録する内容
 ```
@@ -40,9 +40,9 @@ pnpm build:web        # Web 画面と MCP Apps の設定画面を apps/web/dist 
 
 ```bash
 cp apps/server/.dev.vars.example apps/server/.dev.vars
-# SOUIEBA_SECRET_KEY に openssl rand -base64 32 の出力、SOUIEBA_SIGNUP_ALLOWLIST に自分のメールアドレスを入れる
+# SOUIEBA_SECRET_KEY に openssl rand -base64 32 の出力を入れる
 pnpm build:web
-pnpm dev              # http://localhost:8787（確認コードのメールは送らず、Worker のログに出る）
+pnpm dev              # http://localhost:8787（Passkey は localhost でも作れる）
 ```
 
 

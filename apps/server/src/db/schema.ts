@@ -7,22 +7,29 @@ import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "driz
 
 // ---- アカウントと認証 ----
 
-/** OAuth・Passkey でログインする主体。メールは登録と復旧にだけ使い、Person ID にしない */
+/** OAuth・Passkey でログインする主体。メールアドレスなどの連絡先は持たない（Passkey だけで登録・ログインする） */
 export const accounts = sqliteTable("accounts", {
   id: text().primaryKey(),
-  /** 小文字に揃えたメールアドレス。削除後は null（匿名化） */
-  email: text().unique(),
   /** 招待制で登録に使った招待。登録で1回分を使い、その招待の受け入れでは数えない（1回だけ） */
   signupInviteId: text("signup_invite_id"),
   createdAt: text("created_at").notNull(),
   deletedAt: text("deleted_at"),
 });
 
-/** 人として表示される主体。表示名を変えても ID は変わらない */
+/**
+ * 人として表示される主体。表示名を変えても ID は変わらない。
+ * ユーザー名（handle）は重ならない名前で、フレンド申請の宛先に使う（Discord のユーザー名と同じ）。検索は完全一致だけ
+ */
 export const persons = sqliteTable("persons", {
   id: text().primaryKey(),
   accountId: text("account_id").notNull().unique(),
   displayName: text("display_name").notNull(),
+  /** 小文字・数字・_・. の 3〜32 文字。登録時に仮の名前を付け、本人が変えられる。削除後は null */
+  handle: text().unique(),
+  /** ユーザー名で検索したときに見つかるか */
+  discoverable: integer({ mode: "boolean" }).notNull().default(true),
+  /** フレンド申請を受ける相手。everyone（全員）・groups（同じグループのメンバーだけ）・nobody（受けない） */
+  friendRequests: text("friend_requests", { enum: ["everyone", "groups", "nobody"] }).notNull().default("everyone"),
   createdAt: text("created_at").notNull(),
   deletedAt: text("deleted_at"),
 });
@@ -44,33 +51,15 @@ export const passkeys = sqliteTable(
   (t) => [index("passkeys_account").on(t.accountId)],
 );
 
-/** メール確認（登録・復旧）の確認コード。ハッシュだけを持ち、回数と期限で総当たりを防ぐ */
-export const emailChallenges = sqliteTable(
-  "email_challenges",
-  {
-    id: text().primaryKey(),
-    email: text().notNull(),
-    purpose: text({ enum: ["signup", "recover"] }).notNull(),
-    codeHash: text("code_hash").notNull(),
-    attempts: integer().notNull().default(0),
-    createdAt: text("created_at").notNull(),
-    expiresAt: text("expires_at").notNull(),
-    consumedAt: text("consumed_at"),
-  },
-  (t) => [index("email_challenges_email").on(t.email, t.createdAt)],
-);
-
 /**
- * 登録の途中の状態（メール確認を終え、Passkey を作る前）と、WebAuthn のチャレンジ。
+ * 登録・ログインの途中の状態（Passkey を作る・使う前）と、WebAuthn のチャレンジ。
  * ブラウザには ID だけを短命の Cookie で渡す
  */
 export const authFlows = sqliteTable("auth_flows", {
   idHash: text("id_hash").primaryKey(),
   kind: text({ enum: ["register", "authenticate"] }).notNull(),
-  /** signup（新規。account_id は作る予定の ID）・recover（メールで復旧）・add（ログイン中に追加）・login */
-  purpose: text({ enum: ["signup", "recover", "add", "login"] }).notNull(),
-  /** signup のとき、確認済みのメール */
-  email: text(),
+  /** signup（新規。account_id は作る予定の ID）・add（ログイン中に追加）・login */
+  purpose: text({ enum: ["signup", "add", "login"] }).notNull(),
   accountId: text("account_id"),
   /** signup のとき、登録の画面から来た招待（招待制の登録で使う） */
   inviteId: text("invite_id"),
@@ -175,8 +164,10 @@ export const invites = sqliteTable(
     inviterId: text("inviter_id").notNull(),
     kind: text({ enum: ["connection", "group"] }).notNull(),
     groupId: text("group_id"),
-    /** グループ招待で、参加してもらうグループのプロジェクト（JSON の配列） */
+    /** 使わない（チャンネルをやめた）。表の互換のため残す */
     groupProjectIds: text("group_project_ids").notNull().default("[]"),
+    /** フレンドを直接グループに招待したとき、招待された人。null ならリンクで渡す招待 */
+    inviteeId: text("invitee_id"),
     maxUses: integer("max_uses").notNull(),
     uses: integer().notNull().default(0),
     createdAt: text("created_at").notNull(),
@@ -202,15 +193,18 @@ export const groupMembers = sqliteTable(
   {
     groupId: text("group_id").notNull(),
     personId: text("person_id").notNull(),
-    role: text({ enum: ["owner", "member"] }).notNull(),
+    /** owner（作った人。1人）・admin（招待・メンバー・方針の管理）・member */
+    role: text({ enum: ["owner", "admin", "member"] }).notNull(),
     state: text({ enum: ["active", "left", "removed"] }).notNull(),
+    /** ミュート中は、このグループ宛ての近況を受け取らない（メンバーのままでいる） */
+    muted: integer({ mode: "boolean" }).notNull().default(false),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
   (t) => [primaryKey({ columns: [t.groupId, t.personId] }), index("group_members_person").on(t.personId)],
 );
 
-/** グループの中のプロジェクト（「研究室」の「研究進捗」など）。一人が複数に参加できる */
+/** 使わない（0.9 の途中でチャンネルをやめ、グループだけにした）。戻すときのために表は残す */
 export const groupProjects = sqliteTable(
   "group_projects",
   {

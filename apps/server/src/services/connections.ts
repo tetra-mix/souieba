@@ -1,15 +1,21 @@
 /**
- * Person 間の接続（FR-03）。pending → accepted / rejected、どちらからでも blocked・revoked にできる。
- * 接続しても自動共有は始まらない（共有先に選ぶまで何も届かない）。
+ * Person 間の接続＝フレンド（FR-03）。Discord のフレンドと同じく、ユーザー名で申請し、相手が承認するとつながる。
+ * pending → accepted / rejected、どちらからでも blocked・revoked にできる。お互いに申請したら、その時点でつながる。
+ * 申請を受けるかは、受ける側の設定（全員・同じグループのメンバーだけ・受けない）で決まる。
+ * つながっても自動共有は始まらない（共有先に選ぶまで何も届かない）。
  */
-import { and, eq, or } from "drizzle-orm";
-import { connections } from "../db/schema.ts";
+import { and, eq, gt, or, sql } from "drizzle-orm";
+import { auditEvents, connections } from "../db/schema.ts";
 import { newId } from "../lib/crypto.ts";
 import { badRequest, conflict, forbidden, notFound } from "../errors.ts";
 import { audit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
 import { sharesActiveGroup } from "./groups.ts";
-import { displayNames, requirePerson } from "./persons.ts";
+import { DAY_MS } from "../lib/time.ts";
+import { displayNames, handles, requirePerson } from "./persons.ts";
+
+/** 1日に送れるフレンド申請の数（知らない人への一斉送信を防ぐ） */
+const MAX_REQUESTS_PER_DAY = 30;
 
 export type ConnectionStatus = "pending" | "accepted" | "rejected" | "blocked" | "revoked";
 
@@ -44,12 +50,14 @@ export function listConnections(ctx: Ctx, me: string) {
     .filter((r) => r.status !== "blocked" || r.blockedBy === me);
   const other = (r: (typeof rows)[number]) => (r.personA === me ? r.personB : r.personA);
   const names = displayNames(ctx, rows.map(other));
+  const hs = handles(ctx, rows.map(other));
   return rows
     .filter((r) => names.has(other(r)))
     .map((r) => ({
       connectionId: r.id,
       personId: other(r),
       displayName: names.get(other(r))!,
+      handle: hs.get(other(r)) ?? null,
       status: r.status as ConnectionStatus,
       direction: r.status === "pending" ? (r.requesterId === me ? "outgoing" : "incoming") : null,
       updatedAt: r.updatedAt,
@@ -77,18 +85,32 @@ function upsert(ctx: Ctx, me: string, other: string, status: ConnectionStatus, o
 }
 
 /**
- * 同じグループにいる相手に接続を申し込む。範囲外の相手とは招待リンクでつながる（宛先検索を自分の連絡先とグループに限るため）
+ * フレンド申請を送る。相手がすでにこちらへ申請していれば、その場でつながる（Discord と同じ）。
+ * 相手が受けない設定・ブロック中なら断る（どちらの理由かは言わない）
  */
 export function requestConnection(ctx: Ctx, me: string, other: string) {
-  if (me === other) throw badRequest("invalid_target", "自分には申し込めません");
-  requirePerson(ctx, other);
+  if (me === other) throw badRequest("invalid_target", "自分には申請できません");
+  const target = requirePerson(ctx, other);
   const existing = getConnection(ctx, me, other);
   if (existing?.status === "accepted") return { status: "accepted" as const, connectionId: existing.id };
-  if (existing?.status === "blocked") throw forbidden("この相手には申し込めません");
+  const refused = () => forbidden("この相手には申請できません");
+  if (existing?.status === "blocked") throw refused();
   if (existing?.status === "pending" && existing.requesterId === me) return { status: "pending" as const, connectionId: existing.id };
-  if (!sharesActiveGroup(ctx, me, other)) {
-    throw forbidden("同じグループにいない相手には申し込めません。招待リンクを作って渡してください");
+  if (existing?.status === "pending") {
+    // 相手からの申請が届いている。こちらからも申請したので、承認したことにする
+    upsert(ctx, me, other, "accepted");
+    audit(ctx, { actorId: me, action: "connection.accept", target: existing.id, reason: "mutual_request" });
+    return { status: "accepted" as const, connectionId: existing.id };
   }
+  if (target.friendRequests === "nobody" || (target.friendRequests === "groups" && !sharesActiveGroup(ctx, me, other))) throw refused();
+  const since = new Date(ctx.now.getTime() - DAY_MS).toISOString();
+  const sent =
+    ctx.db
+      .select({ n: sql<number>`count(*)` })
+      .from(auditEvents)
+      .where(and(eq(auditEvents.actorId, me), eq(auditEvents.action, "connection.request"), gt(auditEvents.createdAt, since)))
+      .get()?.n ?? 0;
+  if (sent >= MAX_REQUESTS_PER_DAY) throw badRequest("limit_reached", "今日送れるフレンド申請の数の上限です。明日またお試しください");
   const id = upsert(ctx, me, other, "pending", { requester: me });
   audit(ctx, { actorId: me, action: "connection.request", target: id });
   return { status: "pending" as const, connectionId: id };
@@ -107,7 +129,7 @@ export function connectByInvite(ctx: Ctx, inviter: string, invitee: string) {
 
 export type Response = "accept" | "reject" | "block" | "unblock" | "remove";
 
-/** 承認・拒否・ブロック・解除。承認（範囲を広げる操作）は呼び出し側で確認を済ませてから呼ぶ */
+/** 承認・拒否・ブロック・ブロック解除・フレンド解除。どれもすぐ適用する */
 export function respondConnection(ctx: Ctx, me: string, other: string, response: Response) {
   const existing = getConnection(ctx, me, other);
   if (response === "block") {

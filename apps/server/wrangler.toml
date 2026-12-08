@@ -1,5 +1,5 @@
 # Cloudflare Workers の設定。デプロイ手順は docs/deploy.md を参照。
-#   SOUIEBA_PUBLIC_URL を自分の URL に変え、secret（SOUIEBA_SECRET_KEY・RESEND_API_KEY）を入れてから wrangler deploy
+#   SOUIEBA_PUBLIC_URL を自分の URL に変え、secret（SOUIEBA_SECRET_KEY）を入れてから wrangler deploy
 name = "souieba"
 main = "src/worker.ts"
 compatibility_date = "2026-09-20"
@@ -18,11 +18,9 @@ run_worker_first = ["/mcp", "/api/*", "/oauth/register", "/oauth/token", "/oauth
 
 [vars]
 SOUIEBA_PUBLIC_URL = "https://souieba.ryouma1128.workers.dev"
-# Beta の新規登録は招待リンクからだけ（open で誰でも、closed で停止）
-SOUIEBA_REGISTRATION = "invite"
+# 新規登録は誰でも（Passkey を作るだけ）。invite で招待リンクからだけ（最初の1人を除く）、closed で停止
+SOUIEBA_REGISTRATION = "open"
 SOUIEBA_MAX_ACCOUNTS = "1000"
-SOUIEBA_MAIL = "resend"
-SOUIEBA_MAIL_FROM = "Souieba <no-reply@souieba.ryouma1128.workers.dev>"
 
 [[durable_objects.bindings]]
 name = "INSTANCE"
@@ -42,7 +40,7 @@ name = "RATE_LIMITER"
 namespace_id = "1001"
 simple = { limit = 120, period = 60 }
 
-# メール確認・Passkey・招待・OAuth は総当たりの対象なので別に厳しく数える
+# Passkey・招待・OAuth は総当たりの対象なので別に厳しく数える
 [[ratelimits]]
 name = "AUTH_RATE_LIMITER"
 namespace_id = "1002"

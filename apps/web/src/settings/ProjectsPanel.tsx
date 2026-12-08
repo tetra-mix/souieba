@@ -84,14 +84,12 @@ function ProjectCard({ project }: { project: Snapshot["projects"][number] }) {
 }
 
 function ThreadItem({ thread, project }: { thread: Snapshot["threads"][number]; project: Snapshot["projects"][number] }) {
-  const { t, snap, refresh } = useSettings();
+  const { t, refresh } = useSettings();
   const inherited = thread.settings.inheritedFromProject;
   const [custom, setCustom] = useState(!inherited);
-  const [reset, setReset] = useState<{ pendingId: string; summary: string } | null>(null);
   const { busy, error, run } = useAction();
   // ほかの画面で会話の設定を消した・作ったときは、表示もそれに合わせる
   useEffect(() => setCustom(!inherited), [inherited]);
-  const resetPending = reset && snap.pending.some((p) => p.pendingId === reset.pendingId) ? reset : null;
   return (
     <li className="rounded-lg border border-line p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -126,22 +124,12 @@ function ThreadItem({ thread, project }: { thread: Snapshot["threads"][number]; 
                         rules: null,
                         baseRevision: thread.settings.revision,
                       }),
-                    ).then((r) => {
-                      if (!r) return;
-                      // 戻すと共有が広がるときは確認待ちになる（上の「確認待ち」で確定する）
-                      if (r.applied) setCustom(false);
-                      else setReset({ pendingId: r.pendingId, summary: r.summary });
-                    })
+                    ).then((r) => r && setCustom(false))
                   }
                 >
                   プロジェクトの設定に戻す
                 </Button>
               </div>
-              {resetPending && (
-                <Notice tone="warn" title="共有が広がるので、確認待ちにしました">
-                  <p>{resetPending.summary}。画面の上の「確認待ち」で確定してください。</p>
-                </Notice>
-              )}
             </div>
           )}
         </div>

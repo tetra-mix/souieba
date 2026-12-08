@@ -13,7 +13,7 @@ import { conflict } from "../errors.ts";
 import { audit } from "./audit.ts";
 import { isBlocked, isConnected } from "./connections.ts";
 import type { Ctx } from "./context.ts";
-import { activeGroupProject, activeMemberIds, activeParticipantIds, deniedClassifications, membership, sharedGroupIds, sharesActiveGroup } from "./groups.ts";
+import { deniedClassifications, membership, receivingMemberIds, sharedGroupIds, sharesActiveGroup } from "./groups.ts";
 import { getPerson } from "./persons.ts";
 import { type Classification, DEFAULT_RULES, type ShareRules, normalizeRules } from "./policy-types.ts";
 import { requireBinding, requireProject } from "./projects.ts";
@@ -48,7 +48,7 @@ export function effectiveSettings(ctx: Ctx, projectId: string, bindingId: string
   return { scope: { type: "project", id: projectId }, settings: readSettings(ctx, { type: "project", id: projectId }) };
 }
 
-export type Via = { type: "person" } | { type: "group"; id: string } | { type: "groupProject"; id: string };
+export type Via = { type: "person" } | { type: "group"; id: string };
 
 export type Resolution = {
   /** 実際に届く人と、その経路 */
@@ -99,17 +99,8 @@ export function resolveRecipients(
       continue;
     }
     if (content && deniedClassifications(ctx, gid).includes(content.classification)) continue;
-    for (const pid of activeMemberIds(ctx, gid)) add(pid, { type: "group", id: gid });
-  }
-  for (const gpid of rules.targets.groupProjects) {
-    const gp = activeGroupProject(ctx, gpid);
-    const participants = gp ? activeParticipantIds(ctx, gpid) : [];
-    if (!gp || !participants.includes(owner)) {
-      out.unreachable.push({ type: "groupProject", id: gpid, reason: "not_participant" });
-      continue;
-    }
-    if (content && deniedClassifications(ctx, gp.groupId).includes(content.classification)) continue;
-    for (const pid of participants) add(pid, { type: "groupProject", id: gpid });
+    // グループをミュートしている人には、グループ宛ての近況は届かない
+    for (const pid of receivingMemberIds(ctx, gid)) add(pid, { type: "group", id: gid });
   }
 
   const excludes = new Set(rules.excludes);
@@ -148,9 +139,6 @@ export function diffSettings(ctx: Ctx, owner: string, before: ShareRules, after:
     ? [
         ...a.targets.persons.filter((x) => !b.enabled || !b.targets.persons.includes(x)).map((id) => ({ type: "person" as const, id })),
         ...a.targets.groups.filter((x) => !b.enabled || !b.targets.groups.includes(x)).map((id) => ({ type: "group" as const, id })),
-        ...a.targets.groupProjects
-          .filter((x) => !b.enabled || !b.targets.groupProjects.includes(x))
-          .map((id) => ({ type: "groupProject" as const, id })),
       ]
     : [];
   const addedClassifications = a.enabled ? a.classifications.filter((c) => !b.enabled || !b.classifications.includes(c)) : [];

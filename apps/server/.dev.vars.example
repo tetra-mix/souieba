@@ -1,10 +1,6 @@
 # wrangler dev 用。.dev.vars にコピーして使う（.dev.vars は Git に入れない）。
-# 本番では SOUIEBA_SECRET_KEY・RESEND_API_KEY・SOUIEBA_SIGNUP_ALLOWLIST を wrangler secret put で入れる。
+# 本番では SOUIEBA_SECRET_KEY を wrangler secret put で入れる。
 # Worker の型（worker-configuration.d.ts）はこのファイルの名前から作る（pnpm --filter @souieba/server cf-typegen）
 SOUIEBA_PUBLIC_URL=http://localhost:8787
 SOUIEBA_SECRET_KEY=（openssl rand -base64 32 の出力）
-SOUIEBA_MAIL=log
-SOUIEBA_REGISTRATION=invite
-# 招待なしで登録できるアドレス（カンマ区切り）。招待制で最初の利用者が登録するため
-SOUIEBA_SIGNUP_ALLOWLIST=you@example.com
-RESEND_API_KEY=
+SOUIEBA_REGISTRATION=open

@@ -11,9 +11,11 @@ function explain(e: unknown): never {
   throw new ApiError(0, "passkey", "Passkey を使えませんでした。別の端末やブラウザでお試しください");
 }
 
-/** Passkey を作ってサーバに登録する（新規登録・復旧・追加） */
-export async function registerPasskey(extra: { displayName?: string; passkeyName?: string } = {}) {
-  const { options } = await api<{ options: Parameters<typeof startRegistration>[0]["optionsJSON"] }>("POST", "/api/passkey/register/options", {});
+type CreationOptions = Parameters<typeof startRegistration>[0]["optionsJSON"];
+
+async function createAndVerify(optionsPath: string, optionsBody: Record<string, unknown>, extra: { displayName?: string; passkeyName?: string }) {
+  WebAuthnAbortService.cancelCeremony();
+  const { options } = await api<{ options: CreationOptions }>("POST", optionsPath, optionsBody);
   let response;
   try {
     response = await startRegistration({ optionsJSON: options });
@@ -21,6 +23,16 @@ export async function registerPasskey(extra: { displayName?: string; passkeyName
     explain(e);
   }
   return api<{ purpose: string }>("POST", "/api/passkey/register/verify", { response, ...extra });
+}
+
+/** Passkey を作って新規登録する。これだけでアカウントができ、ログインする */
+export function signupWithPasskey(opts: { inviteCode?: string; displayName?: string } = {}) {
+  return createAndVerify("/api/passkey/signup/options", opts.inviteCode ? { inviteCode: opts.inviteCode } : {}, opts.displayName ? { displayName: opts.displayName } : {});
+}
+
+/** ログイン中に Passkey を足す（別の端末・パスワード管理アプリ） */
+export function addPasskey(extra: { passkeyName?: string } = {}) {
+  return createAndVerify("/api/passkey/register/options", {}, extra);
 }
 
 export async function loginWithPasskey() {

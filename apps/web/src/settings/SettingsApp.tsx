@@ -1,7 +1,7 @@
 /**
  * 共有の設定画面。Web（/settings）と MCP Apps（AI ホストの中の iframe）で同じ画面を使い、
  * サーバとのやりとりだけ Transport で切り替える。
- * 共有範囲を広げる変更は、保存前に差分（新しく届く人・内容）を見せ、確認待ちを本人が Web で確定したときだけ反映する。
+ * 共有設定は保存するとすぐ適用する。保存する前に、届く人と内容（変更前との差分）を見せる。
  */
 import { Tabs } from "@base-ui/react/tabs";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -10,7 +10,6 @@ import { SettingsContext } from "./context.tsx";
 import { FriendsPanel } from "./FriendsPanel.tsx";
 import { GroupsPanel } from "./GroupsPanel.tsx";
 import { HistoryPanel } from "./HistoryPanel.tsx";
-import { PendingList } from "./PendingList.tsx";
 import { ProjectsPanel } from "./ProjectsPanel.tsx";
 import type { Snapshot, Transport } from "./types.ts";
 
@@ -38,6 +37,7 @@ export function SettingsApp({ transport, headingLevel = 1 }: { transport: Transp
   const H = headingLevel === 1 ? "h1" : "h2";
   if (!snap) return error ? <ErrorNotice error={error} /> : <Loading />;
   const incoming = snap.connections.filter((c) => c.status === "pending" && c.direction === "incoming").length;
+  const groupInvites = snap.groupInvites.length;
 
   return (
     <SettingsContext.Provider value={{ t: transport, snap, refresh }}>
@@ -52,13 +52,12 @@ export function SettingsApp({ transport, headingLevel = 1 }: { transport: Transp
           )}
         </div>
         <ErrorNotice error={error} />
-        <PendingList />
         <Tabs.Root value={tab} onValueChange={(v) => setTab(String(v))}>
           <Tabs.List aria-label="設定の種類" className="flex flex-wrap gap-1 border-b border-line">
             {[
               ["projects", "プロジェクト"],
-              ["friends", incoming ? `友だち（申し込み ${incoming}）` : "友だち"],
-              ["groups", "グループ"],
+              ["friends", incoming ? `フレンド（申請 ${incoming}）` : "フレンド"],
+              ["groups", groupInvites ? `グループ（招待 ${groupInvites}）` : "グループ"],
               ["history", "送った近況"],
             ].map(([value, label]) => (
               <Tabs.Tab

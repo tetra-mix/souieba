@@ -3,7 +3,7 @@ import { useState } from "react";
 import { ApiError } from "../lib/api.ts";
 import { Badge, Button, ErrorNotice, TextField } from "../ui/kit.tsx";
 import { useAction } from "./context.tsx";
-import type { ScopeView } from "./types.ts";
+import type { Role, ScopeView } from "./types.ts";
 
 export const toggle = <T extends string>(xs: T[], x: T, on: boolean): T[] => (on ? [...new Set([...xs, x])] : xs.filter((y) => y !== x));
 
@@ -67,4 +67,17 @@ export function NameForm({
 export function StatusBadge({ view }: { view: ScopeView }) {
   if (!view.effective.enabled) return <Badge>共有しない</Badge>;
   return <Badge tone="ok">{view.effective.recipients.length} 人に共有</Badge>;
+}
+
+export const ROLE_LABEL: Record<Role, string> = { owner: "オーナー", admin: "管理者", member: "メンバー" };
+export const isAdmin = (role: Role) => role === "owner" || role === "admin";
+
+/** 表示名と、その下にユーザー名（@handle） */
+export function PersonName({ displayName, handle }: { displayName: string; handle: string | null }) {
+  return (
+    <span className="flex flex-col">
+      <span className="font-semibold">{displayName}</span>
+      {handle && <span className="text-sm text-muted">@{handle}</span>}
+    </span>
+  );
 }

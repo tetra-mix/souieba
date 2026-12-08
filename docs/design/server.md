@@ -23,12 +23,9 @@
 | 名前 | 種類 | 内容 |
 |---|---|---|
 | `SOUIEBA_PUBLIC_URL` | var | 公開 URL（https。手元の開発だけ http://localhost） |
-| `SOUIEBA_REGISTRATION` | var | `invite`（既定）・`open`・`closed` |
+| `SOUIEBA_REGISTRATION` | var | `open`（既定）・`invite`・`closed` |
 | `SOUIEBA_MAX_ACCOUNTS` | var | 登録の上限 |
-| `SOUIEBA_MAIL` / `SOUIEBA_MAIL_FROM` | var | `resend`（本番）か `log`（手元だけ） |
 | `SOUIEBA_SECRET_KEY` | secret | 32バイトの base64。Webhook の秘密の暗号化と MCP セッション ID の署名 |
-| `RESEND_API_KEY` | secret | Resend の API キー |
-| `SOUIEBA_SIGNUP_ALLOWLIST` | secret | 招待なしで登録できるアドレス（カンマ区切り） |
 
 ## 関連するコード
 

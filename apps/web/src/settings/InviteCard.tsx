@@ -3,16 +3,19 @@ import { Button, Card, ErrorNotice, formatDate } from "../ui/kit.tsx";
 import { useAction, useSettings } from "./context.tsx";
 
 /** 招待リンクの作成。リンクは一度だけ表示する（サーバにはハッシュしか残らない） */
-export function InviteCard({ kind, groupId, groupProjectIds }: { kind: "connection" | "group"; groupId?: string; groupProjectIds?: string[] }) {
+export function InviteCard({ kind, groupId }: { kind: "connection" | "group"; groupId?: string }) {
   const { t, snap } = useSettings();
   const [link, setLink] = useState<{ url: string; expiresAt: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const { busy, error, run } = useAction();
-  const open = snap.invites.filter((i) => i.kind === kind && (kind === "connection" || i.groupId === groupId));
+  // フレンドへの直接の招待（inviteeId あり）はリンクではないので、ここには出さない
+  const open = snap.invites.filter((i) => i.kind === kind && i.inviteeId === null && (kind === "connection" || i.groupId === groupId));
   const body = (
     <>
       <p className="m-0 mb-3 text-[15px] text-muted">
-        {kind === "connection" ? "リンクを開いて受け入れた人と友だちになります。" : "リンクを開いて受け入れた人が、このグループに参加します。"}
+        {kind === "connection"
+          ? "まだ Souieba を使っていない人に渡すリンクです。リンクから登録して受け入れた人と、フレンドになります。"
+          : "リンクを開いて受け入れた人が、このグループに参加します。"}
         リンクは7日間有効です。知らない人に渡さないでください。
       </p>
       {link ? (
@@ -39,7 +42,7 @@ export function InviteCard({ kind, groupId, groupProjectIds }: { kind: "connecti
           busy={busy}
           busyLabel="作っています…"
           onClick={() =>
-            run(() => t.call<{ url: string; expiresAt: string }>("souieba_app_invite", { action: "create", kind, groupId, groupProjectIds })).then(
+            run(() => t.call<{ url: string; expiresAt: string }>("souieba_app_invite", { action: "create", kind, groupId })).then(
               (r) => r && setLink(r),
             )
           }
@@ -68,7 +71,7 @@ export function InviteCard({ kind, groupId, groupProjectIds }: { kind: "connecti
   return (
     <Card labelledBy="invite-h">
       <h3 id="invite-h" className="m-0 mb-2 text-base font-bold">
-        友だちを招待
+        まだ登録していない人を招待
       </h3>
       {body}
     </Card>

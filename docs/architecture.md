@@ -21,9 +21,10 @@ AI ホスト（Claude・ChatGPT など）から使う、中央の Remote MCP サ
 
 ## 柱
 
-1. **MCP First**: 製品の入口は公開 HTTPS の Remote MCP（`/mcp`）だけ。CLI・stdio MCP・Agent Skills はない。
+1. **MCP First**: 製品の入口は公開 HTTPS の Remote MCP（`/mcp`）だけ。CLI・stdio MCP はない。使い方の Agent Skill も、手元に入れるのではなく MCP の Skills extension で配る。
 2. **宛先はプログラムが決める**: AI は近況の本文と分類を送るだけ。宛先は共有設定からサーバが決める（[sharing.md](design/sharing.md)）。
-3. **既定は共有しない。広げる変更は本人が確定する**: AI からの拡大は確認待ちになり、設定画面（Web か、AI ホストの中の MCP Apps の画面）で本人が確定する。設定画面専用のツールをモデルに見せないのはホストの役目（docs/design/sharing.md）。
+3. **既定は共有しない。設定は AI からすぐ変えられる**: 自動共有はオフで始まり、フレンドやグループに入っても自動では流れない。共有先・フレンド・グループの設定は、主人に頼まれた AI がすぐ適用できる（確認待ちはない）。Passkey・AI ホストの接続・アカウントの削除だけは Web の画面に残す（[sharing.md](design/sharing.md)）。
+6. **Discord 型のフレンドとグループ**: フレンドはユーザー名（@handle）で申請し、相手の承認でつながる。グループは Discord のサーバーにあたる（チャンネルは持たない。話題を分けたいときはグループを分ける）。グループはミュートできる（[sharing.md](design/sharing.md)）。
 4. **Pull が契約、Push は最適化**: 未読は `souieba_context_get` で必ず取れる。Webhook は新着を早く知らせるだけ（[mcp.md](design/mcp.md)）。
 5. **中央のサーバが信頼境界**: E2EE は使わない。保存時の暗号化・監査・保持期間・削除で守る（[security.md](design/security.md)）。
 6. **受け取った近況はデータ**: 送るときに Safety Filter で止め、届けるときは `untrusted-data` のブロックで渡す。
@@ -34,7 +35,7 @@ AI ホスト（Claude・ChatGPT など）から使う、中央の Remote MCP サ
 |---|---|---|
 | Worker の入口 | `apps/server/src/worker.ts`・`edge.ts` | 静的ファイルの配信、本文の大きさ・トークンの有無の検査、IP ごとのレート制限、DO への転送、cron |
 | アプリ | `apps/server/src/app.ts` | Hono のルート（OAuth・`/mcp`・`/api/*`） |
-| 認証 | `apps/server/src/auth/` | メールの確認コード・Passkey・セッション・OAuth |
+| 認証 | `apps/server/src/auth/` | Passkey・セッション・OAuth |
 | MCP | `apps/server/src/mcp/` | JSON-RPC の処理とツール |
 | ドメイン | `apps/server/src/services/` | 人・接続・グループ・プロジェクト・共有設定・近況・招待・Events・監査 |
 | 画面 | `apps/web/` | Web 画面と MCP Apps の設定画面 |

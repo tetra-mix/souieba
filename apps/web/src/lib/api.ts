@@ -31,7 +31,12 @@ export async function api<T = unknown>(method: "GET" | "POST" | "PATCH" | "DELET
 export type Me = {
   personId: string;
   displayName: string;
-  email: string | null;
+  /** ユーザー名（@ を除いたもの）。フレンド申請の宛先に使う */
+  handle: string | null;
+  /** ユーザー名で検索したときに見つかるか */
+  discoverable: boolean;
+  /** フレンド申請を受ける相手 */
+  friendRequests: "everyone" | "groups" | "nobody";
   passkeys: { id: string; name: string; createdAt: string; lastUsedAt: string | null; backedUp: boolean }[];
   agentConnections: { connectionId: string; clientName: string; scopes: string[]; createdAt: string; lastUsedAt: string | null }[];
   recentLogin: boolean;

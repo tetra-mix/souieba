@@ -3,7 +3,7 @@ export type Classification = "progress" | "method" | "result" | "life";
 
 export type ShareRules = {
   enabled: boolean;
-  targets: { groups: string[]; groupProjects: string[]; persons: string[] };
+  targets: { groups: string[]; persons: string[] };
   excludes: string[];
   classifications: Classification[];
   allowSensitive: boolean;
@@ -28,15 +28,20 @@ export type ScopeView = {
   };
 };
 
+export type Role = "owner" | "admin" | "member";
+export type FriendRequestPolicy = "everyone" | "groups" | "nobody";
+export type Profile = PersonRef & { handle: string | null; discoverable: boolean; friendRequests: FriendRequestPolicy };
+
 export type Snapshot = {
   webUrl: string;
-  me: PersonRef;
+  me: Profile;
   projects: { projectId: string; name: string; createdAt: string; settings: ScopeView }[];
   threads: { bindingId: string; projectId: string; label: string; lastUsedAt: string | null; settings: ScopeView }[];
   connections: {
     connectionId: string;
     personId: string;
     displayName: string;
+    handle: string | null;
     status: "pending" | "accepted" | "blocked";
     direction: "incoming" | "outgoing" | null;
     updatedAt: string;
@@ -44,13 +49,24 @@ export type Snapshot = {
   groups: {
     groupId: string;
     name: string;
-    role: "owner" | "member";
+    role: Role;
+    /** ミュート中は、このグループ宛ての近況を受け取らない（メンバーのまま） */
+    muted: boolean;
     deniedClassifications: Classification[];
-    members: PersonRef[];
-    projects: { groupProjectId: string; name: string; joined: boolean; participantCount: number }[];
+    members: (PersonRef & { handle: string | null; role: Role })[];
   }[];
-  pending: { pendingId: string; kind: string; summary: string; createdAt: string; expiresAt: string }[];
-  invites: { inviteId: string; kind: "connection" | "group"; groupId: string | null; uses: number; maxUses: number; expiresAt: string }[];
+  /** 自分に届いた、グループへの直接の招待 */
+  groupInvites: { inviteId: string; group: { groupId: string; name: string }; inviter: PersonRef; expiresAt: string }[];
+  /** 自分が作った、まだ使える招待 */
+  invites: {
+    inviteId: string;
+    kind: "connection" | "group";
+    groupId: string | null;
+    inviteeId: string | null;
+    uses: number;
+    maxUses: number;
+    expiresAt: string;
+  }[];
   classifications: { classification: Classification; label: string }[];
 };
 
@@ -64,9 +80,10 @@ export type Preview = {
   removedRecipients: PersonRef[];
 };
 
-export type SaveResult =
-  | { applied: true; revision: number }
-  | { applied: false; pendingId: string; summary: string; diff: { addedRecipients: PersonRef[]; addedContents: string[] } };
+/** 保存はすぐ適用される（確認待ちはない） */
+export type SaveResult = { applied: true; revision: number; summary: string; diff: { addedRecipients: PersonRef[]; removedRecipients: PersonRef[]; addedContents: string[] } };
+
+export type FoundPerson = { personId: string; handle: string | null; displayName: string; friendStatus: "none" | "pending" | "accepted" | "blocked" };
 
 export type History = {
   contexts: { contextId: string; text: string | null; classification: Classification; sensitivity: string; status: string; createdAt: string; expiresAt: string }[];

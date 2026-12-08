@@ -11,7 +11,6 @@ type Preview = {
   kind: "connection" | "group";
   inviter: { personId: string; displayName: string };
   group: { groupId: string; name: string } | null;
-  groupProjects: { groupProjectId: string; name: string }[];
   expiresAt: string;
 };
 
@@ -90,16 +89,9 @@ export function Invite({ me }: { me: Me | null }) {
           <h2 className="m-0 text-lg font-bold">受け入れると</h2>
           <ul className="m-0 flex flex-col gap-2 pl-5 text-[15px]">
             {isGroup ? (
-              <>
-                <li>グループ「{preview.group?.name}」のメンバーになり、メンバーの表示名が見えるようになります。</li>
-                {preview.groupProjects.length > 0 && (
-                  <li>
-                    次のグループのプロジェクトに参加します: {preview.groupProjects.map((p) => `「${p.name}」`).join("、")}
-                  </li>
-                )}
-              </>
+              <li>グループ「{preview.group?.name}」のメンバーになり、メンバーの表示名が見えるようになります。</li>
             ) : (
-              <li>{from} さんと友だちになります。お互いの表示名が見えるようになります。</li>
+              <li>{from} さんとフレンドになります。お互いの表示名とユーザー名が見えるようになります。</li>
             )}
             <li>近況は自動では共有されません。届ける相手と内容は、あとで自分で選びます。</li>
           </ul>

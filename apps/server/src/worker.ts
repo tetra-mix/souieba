@@ -34,7 +34,7 @@ const SETTINGS_HTML_PATH = "/mcp-app/settings.html";
 
 function workerConfig(env: WorkerEnv): Config {
   const vars: Record<string, string> = {};
-  // [vars] と secret（SOUIEBA_*・RESEND_API_KEY）は文字列で届く
+  // [vars] と secret（SOUIEBA_*）は文字列で届く
   for (const [k, v] of Object.entries(env as Record<string, unknown>)) if (typeof v === "string") vars[k] = v;
   return loadConfig(vars);
 }

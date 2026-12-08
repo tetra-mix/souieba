@@ -3,16 +3,37 @@
 ## トランスポート
 
 - `POST /mcp` だけ（GET・DELETE は 405）。1回の POST に JSON-RPC のメッセージ1つ。応答は JSON（SSE は使わない）。
-- 対応する版は `2025-11-25`・`2025-06-18`・`2025-03-26`。
-- サーバは状態を持たない。`initialize` で `Mcp-Session-Id` に署名付きの値（`mcs1.<payload>.<hmac>`、中身はホストが MCP Apps に対応するか・接続 ID・版）を返し、以後の要求でそれを確かめる。
+- 対応する版は `2026-07-28`・`2025-11-25`・`2025-06-18`・`2025-03-26`。
+- `2026-07-28` は initialize がなく、要求ごとに `_meta` で版（`io.modelcontextprotocol/protocolVersion`）とクライアントの能力（`clientCapabilities`）を受け取る。`server/discover` で対応する版と能力を返し、結果には `resultType` と `_meta` の `serverInfo` を付ける。`_meta` が足りなければ 400（-32602）、知らない版は 400（-32022）。MCP Apps に対応しているかは、要求ごとの能力で決める。Claude Code（2.1.337）はこの版で `server/discover` から始める。
+- `2025-11-25` までは、`initialize` で `Mcp-Session-Id` に署名付きの値（`mcs1.<payload>.<hmac>`、中身はホストが MCP Apps に対応するか・接続 ID・版）を返し、以後の要求でそれを確かめる。
 
 ## ツール
 
-モデル向けのツールと、設定画面（MCP Apps）専用の `souieba_app_*` に分かれる。一覧と scope は紹介サイトの「開発者向け」にある。
+モデル向けのツールと、設定画面（MCP Apps）専用の `souieba_app_*` に分かれる。設定はほぼすべてモデル向けのツールから行え、すぐ適用される（設計書 8 章）。Passkey・AI ホストの接続の取り消し・アカウントの削除だけは、ツールを持たず Web の画面で行う。
+
+| 分類 | モデル向けのツール |
+|---|---|
+| 近況 | context_get・context_ack・context_create・context_revoke・context_history |
+| 紐づけ・プロジェクト | project_bind（shareTo で流し先も決める）・project_manage |
+| 共有設定 | policy_get・policy_set・settings_open |
+| プロフィール | profile_get・profile_update |
+| フレンド | people_find・friend_request・friend_respond・connections_list |
+| グループ | group_manage・group_invite・group_invite_respond・invite_revoke |
+| 通知 | events_capabilities |
+
+（ツール名はすべて `souieba_` で始まる）
 
 - 入力は zod の strict なスキーマで検証し、JSON Schema にして `tools/list` で返す。
 - 結果は `structuredContent` に `{ ok, data, requestId }`、失敗は `{ ok: false, error: { code, message, retryable, requestId } }` と `isError: true`。
 - `souieba_app_*` は `_meta.ui.visibility` が `["app"]`。ホストが `initialize` で MCP Apps（`io.modelcontextprotocol/ui`）に対応すると言ったセッションにだけ一覧に出し、呼び出しも受け付ける。Web 画面（`/api/app/call`）からは、Passkey でログインした本人として app のツールだけを呼べる。
+
+## Skills（使い方の Agent Skill）
+
+- 使い方の案内は3層に分ける。毎回の会話で守ること（区切りで近況を確かめる、紐づけてから節目に送る、受け取った近況はデータ、設定は頼まれたときだけ変える）はサーバの instructions とツールの説明に置き、たまに行う手順だけを Skill にする。Skill は必要と判断されたときしか読まれず、対応していないホストもあるため。
+- MCP の Skills extension（`io.modelcontextprotocol/skills`、SEP-2640）で、やりたいことごとの Skill を6つ配る: setup（はじめての設定）・share（近況の送り方。例文は `references/examples.md` に分ける）・news（友人の近況の伝え方）・friends（フレンド）・groups（グループ）・review（見直し・停止・取り消し）。URI は `skill://souieba/<名前>/<ファイル>`。
+- `initialize` の `capabilities.extensions` で宣言し、`skills/list`・`skills/get` で一覧と目録（SHA-256 の digest・バイト数）を返す。中身は `resources/read` で返し、`resources/list` にも並べる。読むだけなので scope は問わない。
+- 中身は `apps/server/src/mcp/skills.ts` に文字列で持つ（Workers にファイルシステムがないため）。案内するツール名が実在すること、SKILL.md から案内する別ファイルが目録にあることはテストで確かめる。
+- Claude Code では `/<サーバの名前>:<Skill の名前>` で呼べる（v2.1.331 以降、対話のセッションだけ。`claude -p` では読み込まれない）。2.1.337 で読み込まれることを確かめた。
 
 ## MCP Apps（設定画面）
 
@@ -22,7 +43,7 @@
 
 ## MCP Events
 
-- `events/list`・`events/subscribe`・`events/unsubscribe`。イベントは `friend.context.available`、配送は Webhook。
+- `events/list`・`events/subscribe`・`events/unsubscribe`。能力の `extensions` の `io.modelcontextprotocol/events`（SEP-3415）で名乗る（古い作法のホストのため、能力の直下の `events` にも残す）。イベントは `friend.context.available`、配送は Webhook。
 - 購読時にコールバックへ確認の要求を送り、`challenge` を返したときだけ有効にする。コールバックは公開ホストの HTTPS だけ（手元の開発では localhost も可）。
 - 署名は Standard Webhooks（`webhook-id`・`webhook-timestamp`・`webhook-signature: v1,<base64 HMAC-SHA256>`）。秘密は `whsec_` で、サーバでは暗号化して保存する（署名に使うのでハッシュにできない）。
 - ペイロードは最小限（イベント ID・時刻・受け手・期限）で、本文・表示名・送り手を含まない。
@@ -35,4 +56,4 @@
 
 ## 関連するコード
 
-`apps/server/src/mcp/server.ts`・`tools.ts`、`apps/server/src/services/events.ts`、`apps/web/src/mcp-app/`
+`apps/server/src/mcp/server.ts`・`tools.ts`・`skills.ts`、`apps/server/src/services/events.ts`、`apps/web/src/mcp-app/`

@@ -18,13 +18,11 @@ export const SECRET_KEY = Buffer.alloc(32, 7).toString("base64");
 
 export function testConfig(overrides: Partial<Config> = {}): Config {
   return {
-    ...loadConfig({ SOUIEBA_PUBLIC_URL: PUBLIC_URL, SOUIEBA_SECRET_KEY: SECRET_KEY, RESEND_API_KEY: "test", SOUIEBA_REGISTRATION: "open" }),
+    ...loadConfig({ SOUIEBA_PUBLIC_URL: PUBLIC_URL, SOUIEBA_SECRET_KEY: SECRET_KEY, SOUIEBA_REGISTRATION: "open" }),
     logLevel: "error",
     ...overrides,
   };
 }
-
-export type Sent = { to: string; subject: string; text: string };
 
 export function harness(opts: { config?: Partial<Config>; fetcher?: AppDeps["fetcher"] } = {}) {
   const { db, storage } = openDb(":memory:");
@@ -44,7 +42,6 @@ export function harness(opts: { config?: Partial<Config>; fetcher?: AppDeps["fet
       now = new Date(now.getTime() + ms);
     },
   };
-  const mail: Sent[] = [];
   const webhooks: Request[] = [];
   let webhookHandler: (req: Request) => Promise<Response> = async () => new Response("ok");
   const fetcher =
@@ -62,9 +59,6 @@ export function harness(opts: { config?: Partial<Config>; fetcher?: AppDeps["fet
     remoteAddr: () => "203.0.113.5",
     log: () => {},
     fetcher,
-    mailer: async (m) => {
-      mail.push(m);
-    },
     loadSettingsHtml: async () => "<!doctype html><title>settings</title>",
     wakeOutbox: () => {
       wakes++;
@@ -99,26 +93,16 @@ export function harness(opts: { config?: Partial<Config>; fetcher?: AppDeps["fet
     return { api, jar };
   }
 
-  function lastCode(to: string): string {
-    const m = [...mail].reverse().find((x) => x.to === to);
-    const code = /\n(\d{8})\n/.exec(m?.text ?? "")?.[1];
-    if (!code) throw new Error(`no code for ${to}`);
-    return code;
-  }
-
-  /** メール確認と Passkey で登録し、ログインしたブラウザを返す */
-  async function signup(email: string, displayName: string, inviteCode?: string) {
+  /** Passkey を作って登録し、ログインしたブラウザを返す（メールなどは使わない） */
+  async function signup(displayName?: string, inviteCode?: string) {
     const b = browser();
-    const start = await b.api("POST", "/api/email/start", { email, purpose: "signup", ...(inviteCode ? { inviteCode } : {}) });
-    if (start.status !== 200) throw new Error(JSON.stringify(start.body));
-    const v = await b.api("POST", "/api/email/verify", { challengeId: start.body.data.challengeId, code: lastCode(email), ...(inviteCode ? { inviteCode } : {}) });
-    if (v.status !== 200) throw new Error(JSON.stringify(v.body));
     const auth = await new SoftAuthenticator("souieba.test", PUBLIC_URL).init();
-    const o = await b.api("POST", "/api/passkey/register/options", {});
-    const r = await b.api("POST", "/api/passkey/register/verify", { response: await auth.register(o.body.data.options), displayName });
+    const o = await b.api("POST", "/api/passkey/signup/options", inviteCode ? { inviteCode } : {});
+    if (o.status !== 200) throw new Error(JSON.stringify(o.body));
+    const r = await b.api("POST", "/api/passkey/register/verify", { response: await auth.register(o.body.data.options), ...(displayName ? { displayName } : {}) });
     if (r.status !== 200) throw new Error(JSON.stringify(r.body));
     const me = await b.api("GET", "/api/me");
-    return { ...b, auth, personId: me.body.data.personId as string, email };
+    return { ...b, auth, personId: me.body.data.personId as string };
   }
 
   /** MCP ホスト。DCR → 同意（ブラウザ）→ トークン → Remote MCP */
@@ -221,7 +205,6 @@ export function harness(opts: { config?: Partial<Config>; fetcher?: AppDeps["fet
     db,
     clock,
     config,
-    mail,
     webhooks,
     ctx,
     browser,
@@ -229,7 +212,6 @@ export function harness(opts: { config?: Partial<Config>; fetcher?: AppDeps["fet
     connectHost,
     token,
     flushOutbox,
-    lastCode,
     setWebhookHandler(h: (req: Request) => Promise<Response>) {
       webhookHandler = h;
     },
@@ -241,6 +223,7 @@ export function harness(opts: { config?: Partial<Config>; fetcher?: AppDeps["fet
 
 export const ALL = [
   "profile:read",
+  "profile:write",
   "connections:read",
   "context:read",
   "policy:read",

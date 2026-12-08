@@ -3,17 +3,14 @@
 ## 最初の準備（一度だけ）
 
 1. Cloudflare の API トークン（Workers の編集）とアカウント ID を、GitHub の Environment「cloudflare-workers」の secret `CLOUDFLARE_API_TOKEN`・`CLOUDFLARE_ACCOUNT_ID` に入れる。
-2. Worker の secret を入れる。
+2. Worker の secret を入れる（メールは使わないので、これだけ）。
 
    ```bash
    cd apps/server
    openssl rand -base64 32 | pnpm exec wrangler secret put SOUIEBA_SECRET_KEY
-   pnpm exec wrangler secret put RESEND_API_KEY
-   pnpm exec wrangler secret put SOUIEBA_SIGNUP_ALLOWLIST   # 最初に登録する人のメールアドレス
    ```
 
-3. Resend で送信元のドメインを確認し、`wrangler.toml` の `SOUIEBA_MAIL_FROM` をそのドメインのアドレスにする。
-4. 公開 URL を変えるときは、`wrangler.toml` の `SOUIEBA_PUBLIC_URL` と `server.json` の `remotes` を一緒に変える（`scripts/check-version.mjs` が確かめる）。Passkey は公開 URL のホスト名に結びつくので、URL を変えると登録済みの Passkey は使えなくなる。
+3. 公開 URL を変えるときは、`wrangler.toml` の `SOUIEBA_PUBLIC_URL` と `server.json` の `remotes` を一緒に変える（`scripts/check-version.mjs` が確かめる）。Passkey は公開 URL のホスト名に結びつくので、URL を変えると登録済みの Passkey は使えなくなる（メールでの復旧もないので、アカウントに戻れなくなる）。
 
 `SOUIEBA_SECRET_KEY` を変えると、Webhook の購読と MCP のセッションが使えなくなる（ホストは再接続すればよい）。
 
