@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 pnpm --filter @souieba/server db:generate >/dev/null
-pnpm --filter @souieba/server exec wrangler types --check >/dev/null
+(cd apps/server && pnpm exec wrangler types --env-file .dev.vars.example --check >/dev/null)
 
 # 新しいファイルができた・内容が変わった、のどちらも見つける
 if [ -n "$(git status --porcelain -- apps/server/drizzle apps/server/src/db/migrations.gen.ts)" ]; then

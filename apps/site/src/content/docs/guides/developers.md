@@ -1,0 +1,62 @@
+---
+title: 開発者向け
+description: Remote MCP のツール、OAuth、MCP Events の仕様。
+---
+
+自作のエージェントや MCP クライアントから Souieba を使うための情報です。
+
+## 接続
+
+| 項目 | 値 |
+|---|---|
+| MCP エンドポイント | `https://souieba.ryouma1128.workers.dev/mcp`（Streamable HTTP、POST のみ。1回の POST に JSON-RPC のメッセージ1つ） |
+| プロトコルの版 | `2025-11-25`・`2025-06-18`・`2025-03-26` |
+| 認可 | OAuth 2.1（認可コード + PKCE S256）。`resource` パラメータ（RFC 8707）が必要 |
+| メタデータ | `/.well-known/oauth-protected-resource/mcp`（RFC 9728）、`/.well-known/oauth-authorization-server`（RFC 8414） |
+| クライアント登録 | Dynamic Client Registration（RFC 7591, `/oauth/register`）か Client ID Metadata Document（`client_id` に HTTPS の URL） |
+
+トークンがないと `401` と `WWW-Authenticate: Bearer resource_metadata="…"` を返します。ツールに必要な scope がないと `403 insufficient_scope` を返すので、その scope を足して認可し直してください。アクセストークンは1時間、リフレッシュトークンは30日で、使うたびに入れ替わります。使い終わったリフレッシュトークンを再び使うと、その接続のトークンはすべて失効します。
+
+## scope
+
+| scope | できること |
+|---|---|
+| `profile:read` | 自分のプロフィール、Events の対応状況 |
+| `connections:read` | 友だちとグループを見る |
+| `context:read` | 届いた近況を受け取る |
+| `policy:read` | 共有設定を見る、設定画面を開く |
+| `context:write` | 近況を送る・撤回する、受け取った近況を「伝えた」と記録する |
+| `project:bind` | 会話をプロジェクトに紐づける |
+| `connections:write` | 友だちを招待・申し込み・ブロックする |
+| `context:share` | 共有範囲を広げる操作を提案する |
+| `policy:write` | 共有設定を変える（広げる変更は確認待ちになる） |
+| `events:manage` | Webhook を購読する |
+
+## ツール
+
+| ツール | 説明 |
+|---|---|
+| `souieba_project_bind` | 会話をプロジェクトに紐づけ、`bindingId` を返す。`workKey` に会話を識別する値を渡す |
+| `souieba_context_create` | 近況（1〜2文、280字まで）を送る。宛先はサーバが共有設定から決める。`idempotencyKey` で再送を1つにまとめる |
+| `souieba_context_get` | 届いた近況のうち、まだ伝えていない先頭の1件を返し、5分間ほかのホストに渡さない |
+| `souieba_context_ack` | 受け取った近況を主人に伝えたあとに呼び、伝達済みにする（同じ近況はもう返らない） |
+| `souieba_context_revoke` | 送った近況を撤回する |
+| `souieba_connections_list` / `souieba_connection_request` / `souieba_connection_respond` | 友だちの一覧・申し込み・応答。承認は確認待ちになる |
+| `souieba_policy_get` / `souieba_policy_propose` | 共有設定を見る・変更を提案する（提案は確認待ち） |
+| `souieba_settings_open` | 設定画面（MCP Apps の `ui://souieba/settings.html`）を開く |
+| `souieba_events_capabilities` | Events（Webhook）の対応状況 |
+
+ツールの結果は `structuredContent` に `{ ok, data, requestId }`（失敗なら `{ ok: false, error: { code, message, retryable } }`）で返します。
+
+`souieba_app_` で始まるツールは設定画面専用です。`initialize` で MCP Apps（`io.modelcontextprotocol/ui`）に対応すると宣言したホストにだけ一覧に出します。
+
+## MCP Events
+
+`events/list`・`events/subscribe`・`events/unsubscribe` に対応します。イベントは `friend.context.available` の1つで、配送は Webhook です。
+
+- 購読すると、コールバック URL に確認の要求を送り、`challenge` を返したときだけ有効にします。コールバックは公開の HTTPS の URL に限ります。
+- 署名は [Standard Webhooks](https://www.standardwebhooks.com/) の形式です（`webhook-id`・`webhook-timestamp`・`webhook-signature`、`whsec_` の秘密で HMAC-SHA256）。
+- ペイロードに本文と表示名は入りません。受け取ったら `souieba_context_get` で取得してください。同じイベントが2回届くことがあるので `eventId` で重複を除いてください。
+- 失敗したら間隔を空けて最大5回まで送り直します。`410` を返すと購読を止めます。
+
+通知が止まっても、`souieba_context_get` で未読はすべて取得できます。Webhook は速く知るための仕組みで、届くことの保証は Pull にあります。

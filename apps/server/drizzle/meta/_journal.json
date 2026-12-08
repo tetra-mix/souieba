@@ -5,50 +5,8 @@
     {
       "idx": 0,
       "version": "6",
-      "when": 1791470065768,
-      "tag": "0000_baseline",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "6",
-      "when": 1791517379763,
-      "tag": "0001_trust_server",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "6",
-      "when": 1791532079132,
-      "tag": "0002_group_name_boxes",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "6",
-      "when": 1793290267020,
-      "tag": "0003_relay",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "6",
-      "when": 1793532184438,
-      "tag": "0004_relay_persons",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "6",
-      "when": 1795074804955,
-      "tag": "0005_drop_v1",
-      "breakpoints": true
-    },
-    {
-      "idx": 6,
-      "version": "6",
-      "when": 1795084158635,
-      "tag": "0006_drop_legacy_relay",
+      "when": 1796664995280,
+      "tag": "0000_v3_beta",
       "breakpoints": true
     }
   ]

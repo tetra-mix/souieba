@@ -1,6 +1,7 @@
 /*
- * Souieba の配色と書体。開発者向けサービスの定番（Vercel・Linear）に揃える。
- * 無彩色と細い罫線、色は控えめな青ひとつ。Starlight の変数を上書きするだけにする。
+ * Souieba の配色と書体（apps/web/design-system/MASTER.md と同じ方針）。
+ * UI UX Pro Max の「Accessible & Ethical + Minimalism & Swiss Style」と、信頼を重視する配色（navy + trust blue）による。
+ * Starlight の変数を上書きするだけにする。紫・ピンクのグラデーションや動きの多い演出は使わない。
  */
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
@@ -10,46 +11,46 @@
   --sl-font: "Geist Variable", "Noto Sans JP Variable", "Hiragino Sans", "Yu Gothic UI", Meiryo;
   --sl-font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* dark */
-  --sl-color-white: hsl(0, 0%, 98%);
-  --sl-color-gray-1: hsl(240, 5%, 88%);
-  --sl-color-gray-2: hsl(240, 5%, 70%);
-  --sl-color-gray-3: hsl(240, 4%, 52%);
-  --sl-color-gray-4: hsl(240, 4%, 32%);
-  --sl-color-gray-5: hsl(240, 4%, 17%);
-  --sl-color-gray-6: hsl(240, 5%, 9%);
-  --sl-color-black: hsl(0, 0%, 4%);
+  /* dark（slate の navy） */
+  --sl-color-white: #f8fafc;
+  --sl-color-gray-1: #e2e8f0;
+  --sl-color-gray-2: #cbd5e1;
+  --sl-color-gray-3: #a3b1c6;
+  --sl-color-gray-4: #64748b;
+  --sl-color-gray-5: #263042;
+  --sl-color-gray-6: #0f172a;
+  --sl-color-black: #020617;
 
-  --sl-color-accent-low: hsl(214, 60%, 16%);
-  --sl-color-accent: hsl(212, 100%, 62%);
-  --sl-color-accent-high: hsl(212, 100%, 80%);
+  --sl-color-accent-low: #0c2a44;
+  --sl-color-accent: #38bdf8;
+  --sl-color-accent-high: #bae6fd;
 
-  --sb-border: hsl(240, 4%, 16%);
-  --sb-surface: hsl(240, 5%, 7%);
-  --sb-tell: hsl(212, 100%, 72%);
+  --sb-border: #1e293b;
+  --sb-surface: #0b1220;
+  --sb-tell: #7dd3fc;
 }
 
 :root[data-theme="light"] {
-  --sl-color-white: hsl(240, 10%, 6%);
-  --sl-color-gray-1: hsl(240, 6%, 14%);
-  --sl-color-gray-2: hsl(240, 5%, 28%);
-  --sl-color-gray-3: hsl(240, 4%, 44%);
-  --sl-color-gray-4: hsl(240, 4%, 62%);
-  --sl-color-gray-5: hsl(240, 5%, 87%);
-  --sl-color-gray-6: hsl(240, 5%, 94%);
-  --sl-color-gray-7: hsl(240, 5%, 97%);
-  --sl-color-black: hsl(0, 0%, 100%);
+  --sl-color-white: #020617;
+  --sl-color-gray-1: #0f172a;
+  --sl-color-gray-2: #1e293b;
+  --sl-color-gray-3: #475569;
+  --sl-color-gray-4: #94a3b8;
+  --sl-color-gray-5: #e2e8f0;
+  --sl-color-gray-6: #f1f5f9;
+  --sl-color-gray-7: #f8fafc;
+  --sl-color-black: #ffffff;
 
-  --sl-color-accent-low: hsl(212, 100%, 94%);
-  --sl-color-accent: hsl(212, 100%, 45%);
-  --sl-color-accent-high: hsl(214, 100%, 35%);
+  --sl-color-accent-low: #e0f2fe;
+  --sl-color-accent: #0369a1;
+  --sl-color-accent-high: #075985;
 
-  --sb-border: hsl(240, 5%, 89%);
-  --sb-surface: hsl(240, 5%, 98%);
-  --sb-tell: hsl(212, 100%, 42%);
+  --sb-border: #e2e8f0;
+  --sb-surface: #f8fafc;
+  --sb-tell: #0369a1;
 }
 
-/* 色は Tell の一行とリンクだけ。ヘッダーのロゴやアイコンは無彩色に */
+/* 色は「そういえば」の一行とリンクだけ。ヘッダーのロゴやアイコンは無彩色に */
 .site-title,
 .social-icons a,
 starlight-theme-select {
@@ -81,7 +82,7 @@ starlight-theme-select {
   scrollbar-color: var(--sl-color-gray-5) transparent;
 }
 :focus-visible {
-  outline: 2px solid var(--sl-color-accent);
+  outline: 3px solid var(--sl-color-accent);
   outline-offset: 2px;
 }
 .sl-markdown-content a {
@@ -144,8 +145,8 @@ starlight-theme-select {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  height: 2.5rem;
-  padding: 0 1.1rem;
+  min-height: 2.75rem;
+  padding: 0 1.15rem;
   border-radius: 0.5rem;
   font-size: var(--sl-text-sm);
   font-weight: 500;

@@ -1,0 +1,127 @@
+---
+// AI ホスト（チャット）での会話の例（架空）。ふだんの質問への回答のあとに、友だちの近況が一言だけ添えられる
+---
+
+<figure class="chat" aria-label="AI とのチャットの例。回答のあとに、友だちの近況が一言だけ添えられている">
+  <div class="bar" aria-hidden="true">
+    <span class="title">AI とのチャット</span>
+    <span class="conn">Souieba に接続中</span>
+  </div>
+  <div class="body">
+    <p class="user">明日の発表、スライドの順番これでいいかな？</p>
+    <div class="ai">
+      <p>結論を2枚目に移すと、聞き手が先に全体を掴めます。実験の詳細は付録に回して大丈夫です。</p>
+      <p class="tell">
+        <span>そういえば、ぶんたさんも</span><span>今週は卒論の実験を</span><span>まとめているそうですよ。</span>
+      </p>
+    </div>
+  </div>
+  <figcaption>会話は例です。届けてよい相手と内容は、ぶんたさんが自分で選んでいます。</figcaption>
+</figure>
+
+<style>
+  .chat {
+    margin: 0 auto;
+    width: 100%;
+    max-width: 40rem;
+  }
+
+  .bar,
+  .body {
+    border: 1px solid var(--sb-border);
+    background: var(--sb-surface);
+  }
+
+  .bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-height: 2.75rem;
+    padding: 0 1.25rem;
+    border-bottom: 0;
+    border-radius: 0.75rem 0.75rem 0 0;
+    font-size: var(--sl-text-xs);
+  }
+  .title {
+    font-weight: 600;
+    color: var(--sl-color-gray-2);
+  }
+  .conn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: var(--sl-color-gray-3);
+  }
+  .conn::before {
+    content: "";
+    width: 0.45rem;
+    height: 0.45rem;
+    border-radius: 50%;
+    background: var(--sb-tell);
+  }
+
+  .body {
+    display: grid;
+    gap: 1.25rem;
+    padding: 1.5rem;
+    border-radius: 0 0 0.75rem 0.75rem;
+    font-size: var(--sl-text-base);
+    line-height: 1.8;
+    text-align: start;
+  }
+  .body p {
+    margin: 0;
+    word-break: auto-phrase;
+  }
+
+  .user {
+    justify-self: end;
+    max-width: 85%;
+    padding: 0.6rem 1rem;
+    border-radius: 1rem 1rem 0.25rem 1rem;
+    background: var(--sl-color-gray-6);
+    color: var(--sl-color-white);
+  }
+
+  .ai {
+    display: grid;
+    gap: 0.75rem;
+    color: var(--sl-color-gray-1);
+  }
+
+  /* 友だちの近況の一言。この場面のためにページがある */
+  .tell {
+    padding-inline-start: 0.9rem;
+    border-inline-start: 3px solid var(--sb-tell);
+    color: var(--sl-color-white);
+  }
+  .tell span {
+    display: inline-block;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .tell {
+      animation: arrive 0.6s ease-out 0.5s both;
+    }
+  }
+  @keyframes arrive {
+    from {
+      opacity: 0.4;
+    }
+  }
+
+  figcaption {
+    margin-top: 0.75rem;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+    text-align: center;
+    word-break: auto-phrase;
+  }
+
+  @media (min-width: 50rem) {
+    .body {
+      padding: 1.75rem 2rem 2rem;
+    }
+  }
+</style>
