@@ -145,7 +145,7 @@ export async function acceptInvite(ctx: Ctx, me: string, code: string) {
       return { kind: "connection" as const, personId: row.inviterId };
     }
     if (!row.groupId || !isAdminRole(membership(ctx, row.groupId, row.inviterId)?.role)) throw forbidden("この招待は使えなくなりました");
-    joinGroup(ctx, me, row.groupId);
+    joinGroup(ctx, me, row.groupId, { readmit: row.inviteeId === me });
     audit(ctx, { actorId: me, action: "invite.accept", target: row.id });
     return { kind: "group" as const, groupId: row.groupId };
   });
@@ -200,7 +200,7 @@ export function respondGroupInvite(ctx: Ctx, me: string, inviteId: string, accep
   }
   return ctx.db.transaction(() => {
     if (!isAdminRole(membership(ctx, row.groupId!, row.inviterId)?.role) || !consumeInvite(ctx, row.id)) throw gone("invite_expired", "この招待は使えなくなりました");
-    joinGroup(ctx, me, row.groupId!);
+    joinGroup(ctx, me, row.groupId!, { readmit: true });
     audit(ctx, { actorId: me, action: "invite.accept", target: row.id });
     return { kind: "group" as const, groupId: row.groupId!, joined: true };
   });

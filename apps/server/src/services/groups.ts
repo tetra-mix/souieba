@@ -64,16 +64,6 @@ export function myGroupIds(ctx: Ctx, personId: string): string[] {
   return rows.map((r) => r.groupId);
 }
 
-export function activeMemberIds(ctx: Ctx, groupId: string): string[] {
-  if (!activeGroup(ctx, groupId)) return [];
-  return ctx.db
-    .select({ personId: groupMembers.personId })
-    .from(groupMembers)
-    .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.state, "active")))
-    .all()
-    .map((r) => r.personId);
-}
-
 /** グループ宛ての近況を受け取るメンバー（ミュートしていない人） */
 export function receivingMemberIds(ctx: Ctx, groupId: string): string[] {
   if (!activeGroup(ctx, groupId)) return [];
@@ -147,8 +137,11 @@ export function setGroupPolicy(ctx: Ctx, me: string, groupId: string, denied: Cl
   audit(ctx, { actorId: me, action: "group.policy", target: groupId });
 }
 
-/** グループに参加する（招待の受け入れから呼ぶ）。抜けた人も招待で戻れる（ミュートは外れる） */
-export function joinGroup(ctx: Ctx, personId: string, groupId: string) {
+/**
+ * グループに参加する（招待の受け入れから呼ぶ）。抜けた人も招待で戻れる（ミュートは外れる）。
+ * 外された人は、広く配られるリンクでは戻れない。オーナー・管理者がその人を名指しで招待したとき（readmit）だけ戻れる
+ */
+export function joinGroup(ctx: Ctx, personId: string, groupId: string, opts: { readmit?: boolean } = {}) {
   const g = activeGroup(ctx, groupId);
   if (!g) throw notFound("グループ");
   const now = ctx.now.toISOString();
@@ -157,7 +150,7 @@ export function joinGroup(ctx: Ctx, personId: string, groupId: string) {
     .from(groupMembers)
     .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.personId, personId)))
     .get();
-  if (existing?.state === "removed") throw forbidden("このグループには参加できません");
+  if (existing?.state === "removed" && !opts.readmit) throw forbidden("このグループには参加できません");
   if (existing?.state !== "active" && myGroupIds(ctx, personId).length >= MAX_GROUPS_PER_PERSON) {
     throw badRequest("limit_reached", "参加できるグループの数の上限です");
   }

@@ -21,7 +21,7 @@ export function GroupsPanel() {
           グループを作る
         </h3>
         <p className="m-0 mb-3 text-[15px] text-muted">作ったあとで、フレンドを招待できます。</p>
-        <NameForm label="名前" submitLabel="作る" onSubmit={(name) => t.call("souieba_app_group", { action: "create", name })} />
+        <NameForm label="名前" submitLabel="作る" onSubmit={(name) => t.call("souieba_group_manage", { action: "create", name })} />
       </Card>
     </div>
   );
@@ -32,7 +32,7 @@ function GroupInvites() {
   const { t, snap } = useSettings();
   const { busy, error, run } = useAction();
   if (snap.groupInvites.length === 0) return null;
-  const answer = (inviteId: string, acceptInvite: boolean) => run(() => t.call("souieba_app_connection", { inviteId, acceptInvite }));
+  const answer = (inviteId: string, acceptInvite: boolean) => run(() => t.call("souieba_group_invite_respond", { inviteId, accept: acceptInvite }));
   return (
     <Card labelledBy="group-invites-h">
       <h3 id="group-invites-h" className="m-0 mb-1 text-base font-bold">
@@ -74,7 +74,7 @@ function GroupCard({ group }: { group: Group }) {
   const [denied, setDenied] = useState<Classification[]>(group.deniedClassifications);
   const { busy, error, run } = useAction();
   const headingId = `grp-${group.groupId}`;
-  const call = (args: Record<string, unknown>) => run(() => t.call("souieba_app_group", { groupId: group.groupId, ...args }));
+  const call = (args: Record<string, unknown>) => run(() => t.call("souieba_group_manage", { groupId: group.groupId, ...args }));
   // 保存した方針を読み直したら、選択もそれに合わせる
   const savedDenied = group.deniedClassifications.join(",");
   useEffect(() => setDenied(group.deniedClassifications), [savedDenied]);
@@ -86,7 +86,7 @@ function GroupCard({ group }: { group: Group }) {
           label="グループの新しい名前"
           submitLabel="変更"
           initial={group.name}
-          onSubmit={(name) => t.call("souieba_app_group", { action: "rename", groupId: group.groupId, name }).then(() => setRenaming(false))}
+          onSubmit={(name) => t.call("souieba_group_manage", { action: "rename", groupId: group.groupId, name }).then(() => setRenaming(false))}
           onCancel={() => setRenaming(false)}
         />
       ) : (
@@ -129,12 +129,12 @@ function GroupCard({ group }: { group: Group }) {
               </div>
               <div className="flex flex-wrap gap-2">
                 {owner && !self && m.role === "member" && (
-                  <Button variant="secondary" disabled={busy} onClick={() => call({ action: "set_role", personId: m.personId, role: "admin" })}>
+                  <Button variant="secondary" disabled={busy} onClick={() => call({ action: "set_role", person: m.personId, role: "admin" })}>
                     管理者にする
                   </Button>
                 )}
                 {owner && !self && m.role === "admin" && (
-                  <Button variant="secondary" disabled={busy} onClick={() => call({ action: "set_role", personId: m.personId, role: "member" })}>
+                  <Button variant="secondary" disabled={busy} onClick={() => call({ action: "set_role", person: m.personId, role: "member" })}>
                     メンバーに戻す
                   </Button>
                 )}
@@ -145,7 +145,7 @@ function GroupCard({ group }: { group: Group }) {
                     description="あなたは管理者になります。元に戻すには、新しいオーナーに譲り返してもらう必要があります。"
                     confirmLabel="譲る"
                     triggerVariant="ghost"
-                    onConfirm={() => t.call("souieba_app_group", { action: "set_role", groupId: group.groupId, personId: m.personId, role: "owner" }).then(refresh)}
+                    onConfirm={() => t.call("souieba_group_manage", { action: "set_role", groupId: group.groupId, person: m.personId, role: "owner" }).then(refresh)}
                   />
                 )}
                 {canRemove && (
@@ -155,7 +155,7 @@ function GroupCard({ group }: { group: Group }) {
                     description="このグループ経由の近況が届かなくなります。"
                     confirmLabel="外す"
                     triggerVariant="ghost"
-                    onConfirm={() => t.call("souieba_app_group", { action: "remove_member", groupId: group.groupId, personId: m.personId }).then(refresh)}
+                    onConfirm={() => t.call("souieba_group_manage", { action: "remove_member", groupId: group.groupId, person: m.personId }).then(refresh)}
                   />
                 )}
               </div>
@@ -208,7 +208,7 @@ function GroupCard({ group }: { group: Group }) {
               : "このグループ経由の近況が届かなくなり、あなたの近況もこのグループには届きません。"
           }
           confirmLabel={owner ? "閉じる" : "抜ける"}
-          onConfirm={() => t.call("souieba_app_group", { action: "leave", groupId: group.groupId }).then(refresh)}
+          onConfirm={() => t.call("souieba_group_manage", { action: "leave", groupId: group.groupId }).then(refresh)}
         />
       </div>
     </Card>
@@ -240,7 +240,7 @@ function InviteFriends({ group }: { group: Group }) {
                 {inviteId ? (
                   <span className="flex flex-wrap items-center gap-2">
                     <Badge>招待済み</Badge>
-                    <Button variant="ghost" disabled={busy} onClick={() => run(() => t.call("souieba_app_invite", { action: "revoke", inviteId }))}>
+                    <Button variant="ghost" disabled={busy} onClick={() => run(() => t.call("souieba_invite_revoke", { inviteId }))}>
                       取り消す
                     </Button>
                   </span>
@@ -248,7 +248,7 @@ function InviteFriends({ group }: { group: Group }) {
                   <Button
                     variant="secondary"
                     disabled={busy}
-                    onClick={() => run(() => t.call("souieba_app_invite", { action: "create", kind: "group", groupId: group.groupId, inviteeId: f.personId }))}
+                    onClick={() => run(() => t.call("souieba_group_invite", { groupId: group.groupId, friend: f.personId }))}
                   >
                     招待する
                   </Button>

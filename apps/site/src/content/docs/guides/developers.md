@@ -24,13 +24,12 @@ description: Remote MCP のツール、OAuth、MCP Events の仕様。
 | `profile:read` | 自分のプロフィール、Events の対応状況 |
 | `profile:write` | 表示名・ユーザー名・見つかり方を変える |
 | `connections:read` | フレンドとグループを見る、ユーザー名で人を探す |
-| `context:read` | 届いた近況を受け取る |
+| `context:read` | 届いた近況を受け取る、受け取った近況を「伝えた」と記録する |
 | `policy:read` | 共有設定を見る、設定画面を開く |
-| `context:write` | 近況を送る・撤回する、受け取った近況を「伝えた」と記録する |
+| `context:write` | 近況を送る・撤回する |
 | `project:bind` | 会話をプロジェクトに紐づける |
 | `connections:write` | フレンド申請・承認・ブロック、グループの操作、招待 |
-| `context:share` | 共有範囲を広げる |
-| `policy:write` | 共有設定・プロジェクトを変える（すぐ適用される） |
+| `policy:write` | 共有設定・プロジェクトを変える（共有範囲を広げる変更も含め、すぐ適用される） |
 | `events:manage` | Webhook を購読する |
 
 ## ツール
@@ -53,7 +52,7 @@ description: Remote MCP のツール、OAuth、MCP Events の仕様。
 
 ツールの結果は `structuredContent` に `{ ok, data, requestId }`（失敗なら `{ ok: false, error: { code, message, retryable } }`）で返します。
 
-`souieba_app_` で始まるツールは設定画面専用です。`initialize` で MCP Apps（`io.modelcontextprotocol/ui`）に対応すると宣言したホストにだけ一覧に出します。
+`souieba_app_` で始まるツール（画面の内容・保存前の差分・履歴）は設定画面専用です。`initialize` で MCP Apps（`io.modelcontextprotocol/ui`）に対応すると宣言したホストにだけ一覧に出します。設定画面の操作は、上のモデル向けのツールをそのまま使います。
 
 ## MCP Events
 

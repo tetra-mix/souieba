@@ -9,7 +9,7 @@ import { ApiError } from "./errors.ts";
 
 const tooLarge = () => new ApiError(413, "payload_too_large", "リクエストが大きすぎます");
 
-/** 断る前に読み捨てる上限。Workers では入口（edge.ts）が Content-Length で 256KB を超える要求を弾くので、たいていはここに収まる */
+/** 断る前に読み捨てる上限。Workers では入口（edge.ts）が Content-Length で 64KB を超える要求を弾くので、たいていはここに収まる */
 const DRAIN_LIMIT = 1024 * 1024;
 
 async function discard(reader: ReadableStreamDefaultReader<Uint8Array>, alreadyRead: number): Promise<void> {

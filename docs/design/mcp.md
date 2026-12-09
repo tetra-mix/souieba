@@ -9,7 +9,7 @@
 
 ## ツール
 
-モデル向けのツールと、設定画面（MCP Apps）専用の `souieba_app_*` に分かれる。設定はほぼすべてモデル向けのツールから行え、すぐ適用される（設計書 8 章）。Passkey・AI ホストの接続の取り消し・アカウントの削除だけは、ツールを持たず Web の画面で行う。
+設定画面（Web と MCP Apps）も、操作にはモデル向けと同じツールを使う。設定画面だけが要る `souieba_app_snapshot`（画面の内容）・`souieba_app_preview`（保存前の差分）・`souieba_app_history`（送った近況と AI ホストの接続）だけが設定画面専用。設定はほぼすべてモデル向けのツールから行え、すぐ適用される（設計書 8 章）。Passkey・AI ホストの接続の取り消し・アカウントの削除だけは、ツールを持たず Web の画面で行う。
 
 | 分類 | モデル向けのツール |
 |---|---|
@@ -25,7 +25,7 @@
 
 - 入力は zod の strict なスキーマで検証し、JSON Schema にして `tools/list` で返す。
 - 結果は `structuredContent` に `{ ok, data, requestId }`、失敗は `{ ok: false, error: { code, message, retryable, requestId } }` と `isError: true`。
-- `souieba_app_*` は `_meta.ui.visibility` が `["app"]`。ホストが `initialize` で MCP Apps（`io.modelcontextprotocol/ui`）に対応すると言ったセッションにだけ一覧に出し、呼び出しも受け付ける。Web 画面（`/api/app/call`）からは、Passkey でログインした本人として app のツールだけを呼べる。
+- `souieba_app_*` は `_meta.ui.visibility` が `["app"]`。ホストが `initialize` で MCP Apps（`io.modelcontextprotocol/ui`）に対応すると言ったセッションにだけ一覧に出し、呼び出しも受け付ける。設定画面から呼ぶモデル向けのツールは `["model", "app"]`。Web 画面（`/api/app/call`）からは、Passkey でログインした本人として、visibility に app を含むツールだけを呼べる（近況の送信・紐づけは呼べない）。画面が呼ぶツールが app から呼べることは `apps/server/test/settings-ui.test.ts` で確かめる。
 
 ## Skills（使い方の Agent Skill）
 
