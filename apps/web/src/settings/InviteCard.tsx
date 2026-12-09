@@ -42,7 +42,11 @@ export function InviteCard({ kind, groupId }: { kind: "connection" | "group"; gr
           busy={busy}
           busyLabel="作っています…"
           onClick={() =>
-            run(() => t.call<{ url: string; expiresAt: string }>("souieba_app_invite", { action: "create", kind, groupId })).then(
+            run(() =>
+              kind === "group"
+                ? t.call<{ url: string; expiresAt: string }>("souieba_group_invite", { groupId })
+                : t.call<{ url: string; expiresAt: string }>("souieba_friend_request", { invite: true }),
+            ).then(
               (r) => r && setLink(r),
             )
           }
@@ -58,7 +62,7 @@ export function InviteCard({ kind, groupId }: { kind: "connection" | "group"; gr
               <span className="text-muted">
                 有効な招待 {i.uses}/{i.maxUses} 回使用・期限 {formatDate(i.expiresAt)}
               </span>
-              <Button variant="ghost" disabled={busy} onClick={() => run(() => t.call("souieba_app_invite", { action: "revoke", inviteId: i.inviteId }))}>
+              <Button variant="ghost" disabled={busy} onClick={() => run(() => t.call("souieba_invite_revoke", { inviteId: i.inviteId }))}>
                 無効にする
               </Button>
             </li>

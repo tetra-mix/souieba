@@ -1,6 +1,7 @@
 /**
  * MCP ツールの定義（設計書 8 章）。入力は JSON Schema（zod から生成）で検証し、未知のフィールドは断る。
- * visibility が ["app"] のものは MCP Apps の設定画面（と Web の設定画面）からだけ呼ぶ。モデルには見せない。
+ * 設定画面（MCP Apps と Web）は、visibility に "app" を含むツールを呼ぶ。操作はモデル向けと同じツールを使い、
+ * 設定画面だけが要るもの（画面の内容・保存前の差分・履歴）だけを ["app"] にする（モデルには見せない）。
  * 外部から来た本文（友人の近況）は、ツールの結果の中でもデータとして枠に入れて返す。
  */
 import { z } from "zod";
@@ -536,7 +537,8 @@ export const TOOLS: ToolDef[] = [
       "主人の頼みで、プロジェクト（scope.type=project）か会話（scope.type=thread）の共有設定を変えます。すぐ適用されます。先に souieba_policy_get で今の設定と revision を読み、rules 全体を渡してください（baseRevision はその revision）。rules を null にすると、会話の設定を消してプロジェクトの設定に戻します。targets の persons はフレンドの personId、groups はグループの groupId です。",
     input: z.strictObject({ scope: settingsScope, rules: ShareRulesSchema.nullable(), baseRevision: z.number().int().min(0) }),
     scope: "policy:write",
-    visibility: ["model"],
+    // 設定画面の「保存」もこのツールを呼ぶ
+    visibility: ["model", "app"],
     annotations: write(),
     handler: (t, a: { scope: SettingsScope; rules: unknown; baseRevision: number }) => {
       const r = saveSettings(t, t.principal.personId, a.scope, a.rules, a.baseRevision);
@@ -606,100 +608,6 @@ export const TOOLS: ToolDef[] = [
           removedRecipients: diff.removedRecipients,
         },
       };
-    },
-  },
-  {
-    name: "souieba_app_save_settings",
-    title: "共有設定を保存",
-    description: "共有設定を保存します。すぐ適用されます（設定画面専用）。",
-    input: z.strictObject({ scope: settingsScope, rules: ShareRulesSchema.nullable(), baseRevision: z.number().int().min(0) }),
-    scope: "policy:write",
-    visibility: ["app"],
-    annotations: write(),
-    handler: (t, a: { scope: SettingsScope; rules: unknown; baseRevision: number }) => ({
-      data: saveSettings(t, t.principal.personId, a.scope, a.rules, a.baseRevision),
-    }),
-  },
-  {
-    name: "souieba_app_project",
-    title: "プロジェクトの作成・変更・削除",
-    description: "プロジェクトを作る・名前を変える・削除する。会話の紐づけを外す（設定画面専用。souieba_project_manage と同じ）。",
-    input: z.strictObject({
-      action: z.enum(["create", "rename", "delete", "unbind"]),
-      projectId: id("prj").optional(),
-      bindingId: id("thr").optional(),
-      name: z.string().min(1).max(60).optional(),
-    }),
-    scope: "policy:write",
-    visibility: ["app"],
-    annotations: write({ destructiveHint: true }),
-    handler: (t, a) => manageProject(t, a),
-  },
-  {
-    name: "souieba_app_group",
-    title: "グループの操作",
-    description: "グループの操作（設定画面専用。souieba_group_manage と同じ）。",
-    input: z.strictObject({
-      action: z.enum(["create", "rename", "leave", "mute", "unmute", "remove_member", "set_role", "set_policy"]),
-      groupId: id("grp").optional(),
-      personId: id("per").optional(),
-      role: z.enum(["owner", "admin", "member"]).optional(),
-      name: z.string().min(1).max(60).optional(),
-      deniedClassifications: z.array(z.enum(CLASSIFICATIONS)).optional(),
-    }),
-    scope: "connections:write",
-    visibility: ["app"],
-    annotations: write({ destructiveHint: true }),
-    handler: (t, a) => manageGroup(t, { ...a, person: a.personId }),
-  },
-  {
-    name: "souieba_app_invite",
-    title: "招待の作成・取り消し",
-    description: "フレンドの招待リンク・グループの招待リンク・フレンドへのグループの直接招待を作る、または取り消す（設定画面専用）。",
-    input: z.strictObject({
-      action: z.enum(["create", "revoke"]),
-      kind: z.enum(["connection", "group"]).optional(),
-      groupId: id("grp").optional(),
-      inviteeId: id("per").optional(),
-      maxUses: z.number().int().min(1).max(100).optional(),
-      inviteId: id("ivt").optional(),
-    }),
-    scope: "connections:write",
-    visibility: ["app"],
-    annotations: write(),
-    handler: async (t, a) => {
-      const me = t.principal.personId;
-      if (a.action === "revoke") {
-        revokeInvite(t, me, a.inviteId ?? "");
-        return { data: { ok: true } };
-      }
-      if (a.kind === "group") {
-        return { data: await createInvite(t, me, { kind: "group", groupId: a.groupId ?? "", maxUses: a.maxUses ?? 10, inviteeId: a.inviteeId }) };
-      }
-      return { data: await createInvite(t, me, { kind: "connection" }) };
-    },
-  },
-  {
-    name: "souieba_app_connection",
-    title: "フレンド申請・承認・ブロック",
-    description: "フレンド申請を送る・応える・ブロックする・解除する、届いたグループへの招待に応える（設定画面専用）。",
-    input: z.strictObject({
-      personId: id("per").optional(),
-      handle: z.string().min(1).max(64).optional(),
-      response: z.enum(["request", "accept", "reject", "block", "unblock", "remove"]).optional(),
-      inviteId: id("ivt").optional(),
-      acceptInvite: z.boolean().optional(),
-    }),
-    scope: "connections:write",
-    visibility: ["app"],
-    annotations: write(),
-    handler: (t, a) => {
-      const me = t.principal.personId;
-      if (a.inviteId) return { data: respondGroupInvite(t, me, a.inviteId, a.acceptInvite ?? false) };
-      if (!a.response || (!a.personId && !a.handle)) throw forbidden("personId か handle と response を指定してください");
-      const other = resolvePerson(t, a.handle ?? a.personId!);
-      if (a.response === "request") return { data: requestConnection(t, me, other) };
-      return { data: respondConnection(t, me, other, a.response) };
     },
   },
   {

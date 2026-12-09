@@ -21,7 +21,7 @@ export function ProjectsPanel() {
         <h3 id="new-project-h" className="m-0 mb-3 text-base font-bold">
           プロジェクトを作る
         </h3>
-        <NameForm label="名前" submitLabel="作る" onSubmit={(name) => t.call("souieba_app_project", { action: "create", name })} />
+        <NameForm label="名前" submitLabel="作る" onSubmit={(name) => t.call("souieba_project_manage", { action: "create", name })} />
       </Card>
     </div>
   );
@@ -61,7 +61,7 @@ function ProjectCard({ project }: { project: Snapshot["projects"][number] }) {
             label="新しい名前"
             submitLabel="変更"
             initial={project.name}
-            onSubmit={(name) => t.call("souieba_app_project", { action: "rename", projectId: project.projectId, name }).then(() => setRenaming(false))}
+            onSubmit={(name) => t.call("souieba_project_manage", { action: "rename", projectId: project.projectId, name }).then(() => setRenaming(false))}
             onCancel={() => setRenaming(false)}
           />
         ) : (
@@ -74,7 +74,7 @@ function ProjectCard({ project }: { project: Snapshot["projects"][number] }) {
               title={`「${project.name}」を削除しますか`}
               description="このプロジェクトの共有設定と会話の紐づけが消え、以後の近況は共有されません。送った近況は期限まで残ります（「送った近況」から撤回できます）。"
               confirmLabel="削除する"
-              onConfirm={() => t.call("souieba_app_project", { action: "delete", projectId: project.projectId }).then(refresh)}
+              onConfirm={() => t.call("souieba_project_manage", { action: "delete", projectId: project.projectId }).then(refresh)}
             />
           </>
         )}
@@ -119,7 +119,7 @@ function ThreadItem({ thread, project }: { thread: Snapshot["threads"][number]; 
                   busy={busy}
                   onClick={() =>
                     run(() =>
-                      t.call<SaveResult>("souieba_app_save_settings", {
+                      t.call<SaveResult>("souieba_policy_set", {
                         scope: { type: "thread", id: thread.bindingId },
                         rules: null,
                         baseRevision: thread.settings.revision,
@@ -140,7 +140,7 @@ function ThreadItem({ thread, project }: { thread: Snapshot["threads"][number]; 
           title={`「${thread.label}」の紐づけを外しますか`}
           description="この会話からは近況を送れなくなります。もう一度使うには、AI に紐づけを頼んでください。"
           confirmLabel="外す"
-          onConfirm={() => t.call("souieba_app_project", { action: "unbind", bindingId: thread.bindingId }).then(refresh)}
+          onConfirm={() => t.call("souieba_project_manage", { action: "unbind", bindingId: thread.bindingId }).then(refresh)}
         />
       </div>
       <ErrorNotice error={error} />

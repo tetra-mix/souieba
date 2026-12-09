@@ -52,7 +52,7 @@ description: Remote MCP のツール、OAuth、MCP Events の仕様。
 
 ツールの結果は `structuredContent` に `{ ok, data, requestId }`（失敗なら `{ ok: false, error: { code, message, retryable } }`）で返します。
 
-`souieba_app_` で始まるツールは設定画面専用です。`initialize` で MCP Apps（`io.modelcontextprotocol/ui`）に対応すると宣言したホストにだけ一覧に出します。
+`souieba_app_` で始まるツール（画面の内容・保存前の差分・履歴）は設定画面専用です。`initialize` で MCP Apps（`io.modelcontextprotocol/ui`）に対応すると宣言したホストにだけ一覧に出します。設定画面の操作は、上のモデル向けのツールをそのまま使います。
 
 ## MCP Events
 

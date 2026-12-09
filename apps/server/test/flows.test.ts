@@ -10,7 +10,7 @@ type H = ReturnType<typeof harness>;
 /** A と B が友だちになり、それぞれ AI ホストをつなぐ */
 async function pair(h: H) {
   const a = await h.signup("あおい");
-  const inv = await a.api("POST", "/api/app/call", { name: "souieba_app_invite", arguments: { action: "create", kind: "connection" } });
+  const inv = await a.api("POST", "/api/app/call", { name: "souieba_friend_request", arguments: { invite: true } });
   const code = new URL(inv.body.data.url).hash.slice(1);
   const b = await h.signup("ぶんた");
   const acc = await b.api("POST", "/api/invites/accept", { code });
@@ -26,7 +26,7 @@ async function shareToB(h: H, a: Awaited<ReturnType<typeof pair>>["a"], hostA: A
   expect(bind.ok).toBe(true);
   const { projectId, bindingId } = bind.data;
   const rules = { enabled: true, targets: { groups: [], persons: [bId] }, excludes: [], classifications: ["progress"], allowSensitive: false };
-  const save = await a.api("POST", "/api/app/call", { name: "souieba_app_save_settings", arguments: { scope: { type: "project", id: projectId }, rules, baseRevision: 0 } });
+  const save = await a.api("POST", "/api/app/call", { name: "souieba_policy_set", arguments: { scope: { type: "project", id: projectId }, rules, baseRevision: 0 } });
   // 広げる変更も、すぐ適用される
   expect(save.body.data.applied).toBe(true);
   return { projectId, bindingId };
@@ -66,7 +66,7 @@ describe("登録・招待", () => {
     // 2人目からは招待が要る
     expect((await h.browser().api("POST", "/api/passkey/signup/options", {})).status).toBe(403);
 
-    const inv = await a.api("POST", "/api/app/call", { name: "souieba_app_invite", arguments: { action: "create", kind: "connection" } });
+    const inv = await a.api("POST", "/api/app/call", { name: "souieba_friend_request", arguments: { invite: true } });
     const url = new URL(inv.body.data.url);
     expect(url.pathname).toBe("/invite");
     const code = url.hash.slice(1);
@@ -88,7 +88,7 @@ describe("登録・招待", () => {
   it("誰でも登録できるときは、招待リンクから登録してつながれる", async () => {
     const h = harness();
     const a = await h.signup("あおい");
-    const inv = await a.api("POST", "/api/app/call", { name: "souieba_app_invite", arguments: { action: "create", kind: "connection" } });
+    const inv = await a.api("POST", "/api/app/call", { name: "souieba_friend_request", arguments: { invite: true } });
     const code = new URL(inv.body.data.url).hash.slice(1);
     const b = await h.signup(undefined, code);
     const acc = await b.api("POST", "/api/invites/accept", { code });
@@ -165,7 +165,7 @@ describe("招待の回数", () => {
   it("1回分の招待で登録できるのは1人だけ。登録した本人は、その招待を受け入れられる", async () => {
     const h = harness({ config: { registration: "invite" } });
     const a = await h.signup("あおい");
-    const inv = await a.api("POST", "/api/app/call", { name: "souieba_app_invite", arguments: { action: "create", kind: "connection" } });
+    const inv = await a.api("POST", "/api/app/call", { name: "souieba_friend_request", arguments: { invite: true } });
     const code = new URL(inv.body.data.url).hash.slice(1);
     const b = await h.signup("ぶんた", code);
     await expect(h.signup("ちか", code)).rejects.toThrow();
@@ -429,7 +429,7 @@ describe("共有と配信", () => {
     expect(off.data.reason).toBe("auto_share_off");
     // 未接続の相手を宛先にしても届かない
     const rules = { enabled: true, targets: { groups: [], persons: [b.personId] }, excludes: [], classifications: ["progress"], allowSensitive: false };
-    const save = await a.api("POST", "/api/app/call", { name: "souieba_app_save_settings", arguments: { scope: { type: "project", id: bind.data.projectId }, rules, baseRevision: 0 } });
+    const save = await a.api("POST", "/api/app/call", { name: "souieba_policy_set", arguments: { scope: { type: "project", id: bind.data.projectId }, rules, baseRevision: 0 } });
     expect(save.body.data.applied).toBe(true);
     const none = await hostA.tool("souieba_context_create", { bindingId: bind.data.bindingId, text: "テストを書いた", classification: "progress", idempotencyKey: key() });
     expect(none.data.deliveredTo).toBe(0);
@@ -449,7 +449,7 @@ describe("共有と配信", () => {
     expect((await hostB.tool("souieba_context_get")).data.context).toBeNull();
 
     await send("ブロック前に送った近況");
-    await b.api("POST", "/api/app/call", { name: "souieba_app_connection", arguments: { personId: a.personId, response: "block" } });
+    await b.api("POST", "/api/app/call", { name: "souieba_friend_respond", arguments: { personId: a.personId, response: "block" } });
     expect((await hostB.tool("souieba_context_get")).data.context).toBeNull();
   });
 
@@ -493,9 +493,9 @@ describe("共有と配信", () => {
     const h = harness();
     const { a, b } = await pair(h);
     const call = (u: typeof a, name: string, args: unknown) => u.api("POST", "/api/app/call", { name, arguments: args });
-    await call(b, "souieba_app_connection", { personId: a.personId, response: "block" });
-    await call(a, "souieba_app_connection", { personId: b.personId, response: "block" });
-    const un = await call(a, "souieba_app_connection", { personId: b.personId, response: "unblock" });
+    await call(b, "souieba_friend_respond", { personId: a.personId, response: "block" });
+    await call(a, "souieba_friend_respond", { personId: b.personId, response: "block" });
+    const un = await call(a, "souieba_friend_respond", { personId: b.personId, response: "unblock" });
     expect(un.status).toBe(409);
     const list = await call(b, "souieba_app_snapshot", {});
     expect(list.body.data.connections.find((c: { personId: string }) => c.personId === a.personId)?.status).toBe("blocked");
@@ -606,13 +606,13 @@ describe("共有と配信", () => {
     const a = await h.signup("あおい");
     const b = await h.signup("ぶんた");
     const c = await h.signup("ちか");
-    const g = await a.api("POST", "/api/app/call", { name: "souieba_app_group", arguments: { action: "create", name: "研究室" } });
+    const g = await a.api("POST", "/api/app/call", { name: "souieba_group_manage", arguments: { action: "create", name: "研究室" } });
     const groupId = g.body.data.groupId;
-    const inv = await a.api("POST", "/api/app/call", { name: "souieba_app_invite", arguments: { action: "create", kind: "group", groupId, maxUses: 5 } });
+    const inv = await a.api("POST", "/api/app/call", { name: "souieba_group_invite", arguments: { groupId, maxUses: 5 } });
     const code = new URL(inv.body.data.url).hash.slice(1);
     await b.api("POST", "/api/invites/accept", { code });
     await c.api("POST", "/api/invites/accept", { code });
-    await a.api("POST", "/api/app/call", { name: "souieba_app_group", arguments: { action: "set_policy", groupId, deniedClassifications: ["result"] } });
+    await a.api("POST", "/api/app/call", { name: "souieba_group_manage", arguments: { action: "set_policy", groupId, deniedClassifications: ["result"] } });
 
     const hostA = await h.connectHost(a);
     const hostB = await h.connectHost(b);
@@ -621,11 +621,11 @@ describe("共有と配信", () => {
     const t2 = await hostA.tool("souieba_project_bind", { projectName: "研究", workKey: "conv-2" });
     const projectId = t1.data.projectId;
     const rules = { enabled: true, targets: { groups: [groupId], persons: [b.personId] }, excludes: [], classifications: ["progress", "result"], allowSensitive: false };
-    const s = await a.api("POST", "/api/app/call", { name: "souieba_app_save_settings", arguments: { scope: { type: "project", id: projectId }, rules, baseRevision: 0 } });
+    const s = await a.api("POST", "/api/app/call", { name: "souieba_policy_set", arguments: { scope: { type: "project", id: projectId }, rules, baseRevision: 0 } });
     expect(s.body.data.applied).toBe(true);
     // conv-1 だけ C を除く
     const s2 = await a.api("POST", "/api/app/call", {
-      name: "souieba_app_save_settings",
+      name: "souieba_policy_set",
       arguments: { scope: { type: "thread", id: t1.data.bindingId }, rules: { ...rules, excludes: [c.personId] }, baseRevision: 0 },
     });
     expect(s2.body.data.applied).toBe(true);
@@ -645,11 +645,11 @@ describe("共有と配信", () => {
   it("revision が古い保存は断る（同時更新）", async () => {
     const h = harness();
     const a = await h.signup("あおい");
-    const p = await a.api("POST", "/api/app/call", { name: "souieba_app_project", arguments: { action: "create", name: "個人開発" } });
+    const p = await a.api("POST", "/api/app/call", { name: "souieba_project_manage", arguments: { action: "create", name: "個人開発" } });
     const scope = { type: "project", id: p.body.data.projectId };
     const rules = { enabled: false, targets: { groups: [], persons: [] }, excludes: [], classifications: ["progress"], allowSensitive: false };
-    expect((await a.api("POST", "/api/app/call", { name: "souieba_app_save_settings", arguments: { scope, rules, baseRevision: 0 } })).status).toBe(200);
-    const stale = await a.api("POST", "/api/app/call", { name: "souieba_app_save_settings", arguments: { scope, rules, baseRevision: 0 } });
+    expect((await a.api("POST", "/api/app/call", { name: "souieba_policy_set", arguments: { scope, rules, baseRevision: 0 } })).status).toBe(200);
+    const stale = await a.api("POST", "/api/app/call", { name: "souieba_policy_set", arguments: { scope, rules, baseRevision: 0 } });
     expect(stale.status).toBe(409);
   });
 });
@@ -787,12 +787,12 @@ describe("フレンドとグループ（Discord 型）", () => {
     const a = await h.signup("あおい");
     const b = await h.signup("ぶんた");
     const call = (u: typeof a, name: string, args: unknown) => u.api("POST", "/api/app/call", { name, arguments: args });
-    const groupId = (await call(a, "souieba_app_group", { action: "create", name: "研究室" })).body.data.groupId;
-    const link = async () => new URL((await call(a, "souieba_app_invite", { action: "create", kind: "group", groupId })).body.data.url).hash.slice(1);
+    const groupId = (await call(a, "souieba_group_manage", { action: "create", name: "研究室" })).body.data.groupId;
+    const link = async () => new URL((await call(a, "souieba_group_invite", { groupId })).body.data.url).hash.slice(1);
     await b.api("POST", "/api/invites/accept", { code: await link() });
-    await call(b, "souieba_app_group", { action: "mute", groupId });
+    await call(b, "souieba_group_manage", { action: "mute", groupId });
     expect((await call(b, "souieba_app_snapshot", {})).body.data.groups[0].muted).toBe(true);
-    await call(b, "souieba_app_group", { action: "leave", groupId });
+    await call(b, "souieba_group_manage", { action: "leave", groupId });
     await b.api("POST", "/api/invites/accept", { code: await link() });
     expect((await call(b, "souieba_app_snapshot", {})).body.data.groups[0].muted).toBe(false);
   });
