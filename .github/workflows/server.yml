@@ -1,6 +1,14 @@
 name: Server
 
-# main に入ったサーバ（apps/server）と Web 画面（apps/web）の変更を、Cloudflare Workers にデプロイする。
+# main に入ったサーバ（apps/server）と Web 画面（apps/web）の変更を、版を上げてから Cloudflare Workers にデプロイし、
+# タグ（vX.Y.Z）と GitHub Release を作って MCP Registry に登録する（Release ワークフローを呼ぶ）。
+#   1. check:   版の揃い・型・テスト・生成物を確かめる。落ちたら版を上げない
+#   2. version: 前のタグからのコミットで上げる桁を決め（feat があれば2桁目、なければ3桁目。scripts/next-version.mjs）、
+#               版の5か所を書き換えたコミットを main に push し、dev にも取り込む。
+#               手動実行では上げ方（major など）を選べる。major は自動では上げない
+#   3. deploy:  そのコミットをデプロイし、/healthz がその版を返すかを確かめる
+#   4. release: タグ・GitHub Release・MCP Registry
+# 版を上げるコミットは GITHUB_TOKEN で push するので、このワークフローや CI はもう一度は走らない。
 # Web 画面は Worker の Static Assets（wrangler.toml の [assets]）として一緒に配るので、デプロイの前にビルドする。
 # 手順は docs/deploy.md。デプロイには Environment「cloudflare-workers」の次の secret が要る:
 #   CLOUDFLARE_API_TOKEN   Workers の編集権限を持つ API トークン
@@ -18,9 +26,14 @@ on:
       - ".github/workflows/server.yml"
       - ".github/actions/setup/**"
   workflow_dispatch:
+    inputs:
+      bump:
+        description: 版の上げ方（auto は feat なら2桁目、それ以外は3桁目。前のタグから変更がなければ上げない）
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
 
-permissions:
-  contents: read
+permissions: {}
 
 # 同時に2つデプロイしない。実行中のデプロイは途中で止めない（Worker が中途半端な状態になるのを避ける）
 concurrency:
@@ -28,24 +41,89 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  check:
     # 手動実行でも、main 以外のブランチは本番にデプロイしない
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: node scripts/check-version.mjs
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: ./scripts/check-generated.sh
+
+  version:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # 版を上げたコミットを main と dev に push する
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+      sha: ${{ steps.push.outputs.sha }}
+    steps:
+      # 前のタグからのコミットを見るので、履歴とタグをすべて取る。push するので認証情報を残す
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - id: next
+        run: node scripts/next-version.mjs "${BUMP:-auto}" --write
+        env:
+          BUMP: ${{ inputs.bump }}
+      - run: node scripts/check-version.mjs
+      - id: push
+        env:
+          VERSION: ${{ steps.next.outputs.version }}
+          CHANGED: ${{ steps.next.outputs.changed }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ "$CHANGED" = true ]; then
+            git commit --all --message "chore(release): v$VERSION"
+            # 待っている間に main が進んでいたら push は断られる。そのときは次の実行（後から入った変更）に任せる
+            git push origin HEAD:main
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+          # dev にも版を上げたコミットを取り込む（次に dev を main にマージするときに版の行がぶつからないように）
+          git fetch origin dev
+          if git merge-base --is-ancestor origin/dev HEAD; then
+            git push origin HEAD:dev
+          else
+            main=$(git rev-parse HEAD)
+            git checkout --quiet -B dev origin/dev
+            if git merge --no-edit "$main" -m "Merge main (v$VERSION) into dev"; then
+              git push origin HEAD:dev
+            else
+              git merge --abort
+              echo "::warning::main（v$VERSION）を dev に自動で取り込めませんでした。手で main を dev にマージしてください"
+            fi
+          fi
+
+  deploy:
+    needs: version
+    runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
     environment:
       name: cloudflare-workers
       url: https://souieba.ryouma1128.workers.dev
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ needs.version.outputs.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
-      # デプロイの前に、版の揃い・型・テスト・生成物（マイグレーションと Worker の型）を確かめる。落ちたらデプロイしない
+      # check のあとに変わったのは版の5か所だけ。揃っているかだけ確かめ直す
       - run: node scripts/check-version.mjs
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: ./scripts/check-generated.sh
       - run: pnpm build:web
       - name: Cloudflare Workers にデプロイ
         run: pnpm --filter @souieba/server deploy:worker
@@ -88,3 +166,12 @@ jobs:
           # Web 画面（Static Assets）が配られている
           curl --fail --silent --show-error "${retry[@]}" "$url/login" | grep -q '<div id="root">'
           echo "$url は $version で動いています"
+
+  release:
+    needs: [version, deploy]
+    permissions:
+      contents: write # タグと GitHub Release を作る
+      id-token: write # MCP Registry の GitHub OIDC
+    uses: ./.github/workflows/release.yml
+    with:
+      ref: ${{ needs.version.outputs.sha }}
