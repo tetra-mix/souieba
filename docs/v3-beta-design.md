@@ -213,7 +213,7 @@ v2はHooksで発言のたびに近況を確かめていたが、v3のRemote MCP�
 | ツール | 操作 | scope | 適用 |
 |---|---|---|---|
 | souieba_context_get | 先頭の未伝達近況を1件取得 | context:read | — |
-| souieba_context_ack | 取得した1件の伝達を記録 | context:write | すぐ |
+| souieba_context_ack | 取得した1件の伝達を記録 | context:read | すぐ |
 | souieba_context_create | 近況候補を送信し自動共有を評価 | context:write | 共有設定に従う |
 | souieba_context_revoke | 撤回 | context:write | すぐ |
 | souieba_context_history | 送った近況の履歴 | policy:read | — |
@@ -321,7 +321,7 @@ Passkeyを失くしたときの復旧手段は持たない。同期されるPass
 
 ホストごとの実装の違いは、安全を損なわない範囲で受け入れる（0.10）。ChatGPT の Client ID Metadata Document は既定の認証方式が `private_key_jwt` だが `none` にも対応するので受ける。DCR で `client_secret_basic` などを求めるホストには `none` を返す。戻り先にアプリ独自のスキーム（Cursor の `cursor://…` など、RFC 8252 7.1）を認め、`javascript:` などは断る。トークン要求は JSON・Basic ヘッダの `client_id` も受ける。ブラウザの中で動くクライアントのため、`/mcp`・`/oauth/*`・メタデータに CORS を開ける（Cookie は使わないので、どのオリジンでもよい）。ツールの入力スキーマは OpenAI・Gemini 系でも通る書き方に揃え、Skill は Prompts と `souieba_guide` ツールでも読めるようにする。
 
-ここでいうOAuthは「友人同士を接続する仕組み」ではなく、ChatGPT・Claude・DotsなどのMCPホストが、ユーザー本人の代理としてSouiebaのデータへアクセスするためのOAuth 2.1である。SouiebaはResource Server、MCPホストはOAuth Client、認可サーバーはSouieba自身が持つ。ユーザーが同意したscope（例：context:read、context:share）をアクセストークンに付け、Souiebaが毎回検証する。PasskeyによるWebログインとMCP用アクセストークン発行は関連するが、同一のセッションCookieをMCPに渡すものではない。Person間の接続・共有許可はSouieba内部のアプリケーション認可であり、OAuthそのものではない。
+ここでいうOAuthは「友人同士を接続する仕組み」ではなく、ChatGPT・Claude・DotsなどのMCPホストが、ユーザー本人の代理としてSouiebaのデータへアクセスするためのOAuth 2.1である。SouiebaはResource Server、MCPホストはOAuth Client、認可サーバーはSouieba自身が持つ。ユーザーが同意したscope（例：context:read、policy:write）をアクセストークンに付け、Souiebaが毎回検証する。PasskeyによるWebログインとMCP用アクセストークン発行は関連するが、同一のセッションCookieをMCPに渡すものではない。Person間の接続・共有許可はSouieba内部のアプリケーション認可であり、OAuthそのものではない。
 
 | scope | 用途 | 付与方針 |
 |---|---|---|
@@ -329,12 +329,11 @@ Passkeyを失くしたときの復旧手段は持たない。同期されるPass
 | profile:write | 表示名・ユーザー名・見つかり方の変更 | 初回同意 |
 | connections:read | 接続参照 | 初回同意 |
 | connections:write | フレンド申請・承認・ブロック、グループ、招待 | 初回同意。すぐ適用 |
-| context:read | 受信取得 | 初回同意 |
+| context:read | 受信取得・伝達の記録 | 初回同意 |
 | context:write | 作成・撤回 | 追加同意 |
-| context:share | 自動共有の有効化・宛先拡大 | 初回同意。すぐ適用（0.9で確認待ちをやめた） |
 | project:bind | 会話または作業場所をProjectに紐づけ | ユーザーの明示指定 |
 | policy:read | Policy参照 | 初回同意 |
-| policy:write | Policy・Projectの変更 | 初回同意。すぐ適用 |
+| policy:write | Policy・Projectの変更（自動共有の有効化・宛先拡大を含む） | 初回同意。すぐ適用（0.9で確認待ちをやめた。context:share は使わないのでやめた） |
 | events:manage | 購読・解除 | 追加同意 |
 
 ### 10.2 中央サーバー化の前提

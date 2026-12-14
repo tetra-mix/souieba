@@ -1,7 +1,7 @@
 /**
  * 保持期間の処理（毎日 cron で呼ぶ）。設計書 7 章の既定値:
  *  Shared Context 90 日・Delivery 30 日・監査 180 日・削除したアカウントは 30 日以内に物理削除。
- *  期限切れの確認コード・登録の途中の状態・認可コード・トークン・セッション・確認待ちも消す。
+ *  期限切れの登録・ログインの途中の状態（Passkey のチャレンジ）・認可コード・トークン・セッション・0.8 までの確認待ちも消す。
  */
 import { and, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import type { DB } from "./db/index.ts";

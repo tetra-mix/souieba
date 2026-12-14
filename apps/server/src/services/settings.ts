@@ -1,13 +1,12 @@
 /**
  * 設定画面（MCP Apps と Web）とエージェントからの設定変更。
  * 共有範囲を広げる変更も狭める変更も、すぐ適用する（設計書 0.9 で確認待ちをやめた。主人が AI に頼んだ設定は、そのまま効く）。
- * 確認待ち（pending_actions）は作らない。0.8 までに作られた確認待ちだけ、確定・取り消しができる。
  */
 import { and, desc, eq, inArray } from "drizzle-orm";
-import { pendingActions, sharedContexts } from "../db/schema.ts";
-import { ApiError, badRequest, conflict, gone, notFound } from "../errors.ts";
+import { sharedContexts } from "../db/schema.ts";
+import { badRequest, conflict } from "../errors.ts";
 import { audit } from "./audit.ts";
-import { listConnections, respondConnection } from "./connections.ts";
+import { listConnections } from "./connections.ts";
 import type { Ctx } from "./context.ts";
 import { listMyGroups } from "./groups.ts";
 import { displayNames } from "./persons.ts";
@@ -25,11 +24,8 @@ import {
 import { CLASSIFICATION_LABELS, type ShareRules, ShareRulesSchema, normalizeRules } from "./policy-types.ts";
 import { listBindings, listProjects } from "./projects.ts";
 
-export type PendingKind = "settings.save" | "connection.accept";
-
-/** projectRevision: 会話の設定を消して Project の設定に戻すとき、確認した時点の Project の revision */
+/** projectRevision: 会話の設定を消して Project の設定に戻すとき、差分を計算した時点の Project の revision */
 type SettingsPayload = { scope: Scope; rules: ShareRules | null; baseRevision: number; projectRevision?: number };
-type ConnectionPayload = { personId: string };
 
 /** 設定画面に出す、ある範囲の設定とその結果（実際に届く人・除外した人・共有できる内容） */
 export function describeScope(ctx: Ctx, me: string, scope: Scope) {
@@ -56,7 +52,7 @@ export function describeScope(ctx: Ctx, me: string, scope: Scope) {
   };
 }
 
-/** 設定画面の全体（Project・スレッド・友だち・グループ・確認待ち） */
+/** 設定画面の全体（Project・スレッド・友だち・グループ） */
 export function settingsSnapshot(ctx: Ctx, me: string) {
   const projects = listProjects(ctx, me).map((p) => ({ ...p, settings: describeScope(ctx, me, { type: "project", id: p.projectId }) }));
   const threads = listBindings(ctx, me).map((b) => ({ ...b, settings: describeScope(ctx, me, { type: "thread", id: b.bindingId }) }));
@@ -65,7 +61,6 @@ export function settingsSnapshot(ctx: Ctx, me: string) {
     threads,
     connections: listConnections(ctx, me),
     groups: listMyGroups(ctx, me),
-    pending: listPending(ctx, me),
     classifications: Object.entries(CLASSIFICATION_LABELS).map(([classification, label]) => ({ classification, label })),
   };
 }
@@ -136,11 +131,11 @@ export function saveSettings(ctx: Ctx, me: string, scope: Scope, rulesInput: unk
   return { applied: true, revision, summary, diff };
 }
 
-function applySettings(ctx: Ctx, me: string, p: SettingsPayload, appliedPendingId?: string): number {
+function applySettings(ctx: Ctx, me: string, p: SettingsPayload): number {
   let revision: number;
   if (p.rules === null) {
     if (readSettings(ctx, p.scope).revision !== p.baseRevision) throw revisionConflict();
-    // 確認したあとに Project の設定が変わっていたら、確認した内容と引き継ぐ内容がずれる
+    // 差分を計算したあとに Project の設定が変わっていたら、見せた内容と引き継ぐ内容がずれる
     if (p.projectRevision !== undefined) {
       const { projectId } = requireScope(ctx, me, p.scope);
       if (readSettings(ctx, { type: "project", id: projectId }).revision !== p.projectRevision) throw revisionConflict();
@@ -150,79 +145,9 @@ function applySettings(ctx: Ctx, me: string, p: SettingsPayload, appliedPendingI
   } else {
     revision = writeSettings(ctx, me, p.scope, p.rules, p.baseRevision);
   }
-  supersedePending(ctx, me, p.scope, appliedPendingId);
   return revision;
 }
 
-/**
- * 設定が変わったら、同じ範囲の残りの確認待ちは取り消す。確認した差分と、今の設定に適用する差分がずれるため
- * （会話の設定を消すと revision が 0 に戻り、古い確認待ちの revision と一致してしまうことも防ぐ）
- */
-function supersedePending(ctx: Ctx, me: string, scope: Scope, except?: string) {
-  const open = ctx.db
-    .select({ id: pendingActions.id, payload: pendingActions.payload })
-    .from(pendingActions)
-    .where(and(eq(pendingActions.personId, me), eq(pendingActions.status, "pending"), eq(pendingActions.kind, "settings.save")))
-    .all()
-    .filter((r) => r.id !== except)
-    .filter((r) => {
-      const p = JSON.parse(r.payload) as SettingsPayload;
-      return p.scope.type === scope.type && p.scope.id === scope.id;
-    });
-  for (const r of open) {
-    ctx.db.update(pendingActions).set({ status: "cancelled", decidedAt: ctx.now.toISOString() }).where(eq(pendingActions.id, r.id)).run();
-  }
-}
-
-export function listPending(ctx: Ctx, me: string) {
-  return ctx.db
-    .select({ pendingId: pendingActions.id, kind: pendingActions.kind, summary: pendingActions.summary, createdAt: pendingActions.createdAt, expiresAt: pendingActions.expiresAt })
-    .from(pendingActions)
-    .where(and(eq(pendingActions.personId, me), eq(pendingActions.status, "pending")))
-    .orderBy(desc(pendingActions.createdAt))
-    .all()
-    .filter((p) => p.expiresAt > ctx.now.toISOString());
-}
-
-/** 0.8 までに作られた確認待ちを確定・取り消す */
-export function decidePending(ctx: Ctx, me: string, pendingId: string, decision: "apply" | "cancel") {
-  const row = ctx.db
-    .select()
-    .from(pendingActions)
-    .where(and(eq(pendingActions.id, pendingId), eq(pendingActions.personId, me)))
-    .get();
-  if (!row) throw notFound("確認待ちの操作");
-  if (row.status !== "pending") throw conflict("already_decided", "この操作はもう確定または取り消されています");
-  if (row.expiresAt <= ctx.now.toISOString()) {
-    ctx.db.update(pendingActions).set({ status: "expired", decidedAt: ctx.now.toISOString() }).where(eq(pendingActions.id, pendingId)).run();
-    throw gone("expired", "確認の期限が切れました。もう一度設定してください");
-  }
-  const decide = () => ctx.db.transaction(() => {
-    let result: unknown = null;
-    if (decision === "apply") {
-      if (row.kind === "settings.save") result = { revision: applySettings(ctx, me, JSON.parse(row.payload) as SettingsPayload, pendingId) };
-      else if (row.kind === "connection.accept") result = respondConnection(ctx, me, (JSON.parse(row.payload) as ConnectionPayload).personId, "accept");
-      else throw badRequest("unknown_kind", "不明な操作です");
-    }
-    ctx.db
-      .update(pendingActions)
-      .set({ status: decision === "apply" ? "applied" : "cancelled", decidedAt: ctx.now.toISOString() })
-      .where(eq(pendingActions.id, pendingId))
-      .run();
-    audit(ctx, { actorId: me, action: `pending.${decision}`, target: pendingId, reason: row.kind });
-    return { pendingId, decision, result };
-  });
-  try {
-    return decide();
-  } catch (e) {
-    // 適用できなくなった（設定が変わった・相手がいなくなった・申し込みが消えた）確認待ちは、もう確定できないので取り消しにする。
-    // それ以外の失敗（一時的なもの）では残し、やり直せるようにする
-    if (decision === "apply" && e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 429) {
-      ctx.db.update(pendingActions).set({ status: "cancelled", decidedAt: ctx.now.toISOString() }).where(eq(pendingActions.id, pendingId)).run();
-    }
-    throw e;
-  }
-}
 
 /** 自分が送った近況の履歴（本文つき。本人だけが見られる） */
 export function contextHistory(ctx: Ctx, me: string, limit = 50) {

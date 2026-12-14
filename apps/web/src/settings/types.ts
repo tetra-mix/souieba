@@ -1,4 +1,4 @@
-/** 設定画面が使うツールの入出力（apps/server の souieba_app_* と同じ形） */
+/** 設定画面が使うツールの入出力（apps/server/src/mcp/tools.ts と同じ形） */
 export type Classification = "progress" | "method" | "result" | "life";
 
 export type ShareRules = {
