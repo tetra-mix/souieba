@@ -265,6 +265,12 @@ export async function processOutbox(ctx: Ctx, fetcher: Fetcher, box: SecretBox, 
       ctx.db.update(eventOutbox).set({ status: "dropped" }).where(eq(eventOutbox.id, ev.id)).run();
       continue;
     }
+    // 同意し直して events:manage を外した接続には、前の同意で作った購読からも送らない
+    if (!conn.scope.split(" ").includes("events:manage")) {
+      ctx.db.update(eventOutbox).set({ status: "dropped" }).where(eq(eventOutbox.id, ev.id)).run();
+      ctx.db.update(subscriptions).set({ status: "stopped", updatedAt: now }).where(eq(subscriptions.id, sub.id)).run();
+      continue;
+    }
     let status = 0;
     try {
       const secret = await box.open(sub.secretEnc, sub.id);

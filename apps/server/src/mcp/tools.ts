@@ -1,6 +1,7 @@
 /**
  * MCP ツールの定義（設計書 8 章）。入力は JSON Schema（zod から生成）で検証し、未知のフィールドは断る。
- * visibility が ["app"] のものは MCP Apps の設定画面（と Web の設定画面）からだけ呼ぶ。モデルには見せない。
+ * 設定画面（MCP Apps と Web）は、visibility に "app" を含むツールを呼ぶ。操作はモデル向けと同じツールを使い、
+ * 設定画面だけが要るもの（画面の内容・保存前の差分・履歴）だけを ["app"] にする（モデルには見せない）。
  * 外部から来た本文（友人の近況）は、ツールの結果の中でもデータとして枠に入れて返す。
  */
 import { z } from "zod";
@@ -11,6 +12,15 @@ import { getConnection, isConnected, listConnections, requestConnection, respond
 import type { Ctx, Principal } from "../services/context.ts";
 import { ackContext, createContext, getNextContext, revokeContext } from "../services/contexts.ts";
 import { EVENT_DEFINITIONS } from "../services/events.ts";
+import {
+  FEEDBACK_KINDS,
+  FEEDBACK_MAX_LENGTH,
+  type FeedbackInput,
+  deleteMyRecords,
+  improvementStatus,
+  listMyFeedback,
+  sendFeedback,
+} from "../services/improvement.ts";
 import { activeGroup, createGroup, leaveGroup, listMyGroups, membership, removeMember, renameGroup, setGroupMuted, setGroupPolicy, setRole, sharesActiveGroup } from "../services/groups.ts";
 import { createInvite, incomingGroupInvites, listInvites, respondGroupInvite, revokeInvite } from "../services/invites.ts";
 import { displayNames, findByHandle, getPerson, normalizeHandle, profileOf, updateProfile } from "../services/persons.ts";
@@ -19,13 +29,14 @@ import { and, eq, isNull } from "drizzle-orm";
 import { type Scope as SettingsScope, effectiveSettings, resolveRecipients } from "../services/policy.ts";
 import { CLASSIFICATIONS, CLASSIFICATION_LABELS, ShareRulesSchema } from "../services/policy-types.ts";
 import { bindWork, createProject, deleteProject, findProjectByName, renameProject, requireProject, unbind } from "../services/projects.ts";
-import { computeChange, contextHistory, decidePending, describeScope, saveSettings, settingsSnapshot } from "../services/settings.ts";
+import { computeChange, contextHistory, describeScope, saveSettings, settingsSnapshot } from "../services/settings.ts";
 import { readSettings } from "../services/policy.ts";
 import { DEFAULT_RULES } from "../services/policy-types.ts";
+import { SKILL_NAMES, guide } from "./skills.ts";
 
 export const SETTINGS_RESOURCE_URI = "ui://souieba/settings.html";
 
-export type ToolCtx = Ctx & { principal: Principal };
+export type ToolCtx = Ctx & { principal: Principal; version: string };
 
 export type ToolOutput = {
   data: unknown;
@@ -81,8 +92,14 @@ function resolvePerson(t: ToolCtx, ref: string): string {
     .from(persons)
     .where(and(eq(persons.handle, h), isNull(persons.deletedAt)))
     .get();
-  if (p && (getConnection(t, me, p.id) || sharesActiveGroup(t, me, p.id))) return p.id;
+  if (p && (knows(t, me, p.id) || sharesActiveGroup(t, me, p.id))) return p.id;
   throw notFound(`@${h}`);
+}
+
+/** 検索で見つからない設定の人でも、ユーザー名で指定できる相手か（フレンド・申請中・自分がブロックした人） */
+function knows(t: ToolCtx, me: string, other: string): boolean {
+  const c = getConnection(t, me, other);
+  return !!c && (c.status === "accepted" || c.status === "pending" || (c.status === "blocked" && c.blockedBy === me));
 }
 
 /** 参加中のグループの名前 */
@@ -90,28 +107,37 @@ function groupName(t: ToolCtx, groupId: string): string | undefined {
   return membership(t, groupId, t.principal.personId) ? activeGroup(t, groupId)?.name : undefined;
 }
 
-/** プロジェクトの共有先に足し、自動共有をオンにする（すぐ適用） */
-function addShareTargets(t: ToolCtx, projectId: string, to: { friends?: string[]; groups?: string[] }) {
+type ShareTargets = { friends: string[]; groups: string[] };
+
+/** shareTo を、フレンドの personId と参加中のグループに確かめる（紐づけなどの変更の前に呼ぶ） */
+function resolveShareTargets(t: ToolCtx, to: { friends?: string[]; groups?: string[] }): ShareTargets {
   const me = t.principal.personId;
-  const scope = { type: "project" as const, id: projectId };
-  const cur = readSettings(t, scope);
-  const rules = cur.saved ? cur.rules : DEFAULT_RULES;
   const friends = (to.friends ?? []).map((f) => {
     const id = resolvePerson(t, f);
     if (!isConnected(t, me, id)) throw forbidden(`@${normalizeHandle(f)} はまだフレンドではありません。先にフレンド申請を送ってください`);
     return id;
   });
+  const groups = to.groups ?? [];
+  for (const g of groups) if (!membership(t, g, me)) throw notFound("グループ");
+  return { friends, groups };
+}
+
+/** プロジェクトの共有先に足し、自動共有をオンにする（すぐ適用） */
+function addShareTargets(t: ToolCtx, projectId: string, to: ShareTargets) {
+  const scope = { type: "project" as const, id: projectId };
+  const cur = readSettings(t, scope);
+  const rules = cur.saved ? cur.rules : DEFAULT_RULES;
   const next = {
     ...rules,
     enabled: true,
     targets: {
-      groups: [...rules.targets.groups, ...(to.groups ?? [])],
-      persons: [...rules.targets.persons, ...friends],
+      groups: [...rules.targets.groups, ...to.groups],
+      persons: [...rules.targets.persons, ...to.friends],
     },
     // 共有先に足した人は、除外から外す
-    excludes: rules.excludes.filter((x) => !friends.includes(x)),
+    excludes: rules.excludes.filter((x) => !to.friends.includes(x)),
   };
-  return saveSettings(t, me, scope, next, cur.revision);
+  return saveSettings(t, t.principal.personId, scope, next, cur.revision);
 }
 
 function manageProject(t: ToolCtx, a: { action: string; projectId?: string; bindingId?: string; name?: string }) {
@@ -208,7 +234,8 @@ export const TOOLS: ToolDef[] = [
     title: "近況を伝えたことを記録",
     description: "souieba_context_get で取得した近況を主人に伝えたあとに呼び、伝達済みにします。同じ近況はもう返りません。",
     input: z.strictObject({ deliveryId: id("dlv") }),
-    scope: "context:write",
+    // 受け取りの一部（伝えたことの記録）なので、受け取る許可（context:read）だけで呼べる
+    scope: "context:read",
     visibility: ["model", "app"],
     annotations: write({ idempotentHint: true }),
     handler: (t, a: { deliveryId: string }) => ({ data: ackContext(t, t.principal, a.deliveryId) }),
@@ -262,6 +289,9 @@ export const TOOLS: ToolDef[] = [
     annotations: write({ idempotentHint: true }),
     handler: (t, a) => {
       const me = t.principal.personId;
+      // 共有先も変えるときは、プロジェクトを作ったり紐づけたりする前に、許可と宛先を確かめる
+      if (a.shareTo) requireScope(t.principal, "policy:write");
+      const targets = a.shareTo ? resolveShareTargets(t, a.shareTo) : null;
       let projectId = a.projectId as string | undefined;
       if (!projectId) {
         // 名前がなければ、流し先のグループ名から作る（「研究室」）
@@ -275,10 +305,7 @@ export const TOOLS: ToolDef[] = [
       const project = requireProject(t, me, projectId);
       const label = (a.label as string | undefined)?.trim() || `${project.name} の会話`;
       const bindingId = bindWork(t, me, t.principal.connectionId!, projectId, a.workKey ?? null, label.slice(0, 60));
-      if (a.shareTo) {
-        requireScope(t.principal, "policy:write");
-        addShareTargets(t, projectId, a.shareTo);
-      }
+      if (targets) addShareTargets(t, projectId, targets);
       const s = bindingSummary(t, projectId, bindingId);
       return {
         data: { bindingId, projectId, projectName: project.name, ...s },
@@ -352,12 +379,13 @@ export const TOOLS: ToolDef[] = [
     name: "souieba_profile_update",
     title: "プロフィールを変える",
     description:
-      "主人の頼みで、表示名（displayName。友人に近況の差出人として見える名前）・ユーザー名（handle。重ならない名前で、フレンド申請に使う。小文字の英字・数字・_・. の 3〜32 文字）・検索で見つかるか（discoverable）・フレンド申請を受ける相手（friendRequests: everyone・groups・nobody）を変えます。渡したものだけ変わり、すぐ適用されます。",
+      "主人の頼みで、表示名（displayName。友人に近況の差出人として見える名前）・ユーザー名（handle。重ならない名前で、フレンド申請に使う。小文字の英字・数字・_・. の 3〜32 文字）・検索で見つかるか（discoverable）・フレンド申請を受ける相手（friendRequests: everyone・groups・nobody）・改善に協力するか（improvementOptIn。オンの間に作った近況は、本文ごと Souieba の改善のために運営者が読むことがある記録に残る。オフにするとそれ以降は残さない）を変えます。渡したものだけ変わり、すぐ適用されます。",
     input: z.strictObject({
       displayName: z.string().min(1).max(100).optional(),
       handle: z.string().min(1).max(64).optional(),
       discoverable: z.boolean().optional(),
       friendRequests: z.enum(["everyone", "groups", "nobody"]).optional(),
+      improvementOptIn: z.boolean().optional(),
     }),
     scope: "profile:write",
     visibility: ["model", "app"],
@@ -379,7 +407,10 @@ export const TOOLS: ToolDef[] = [
       const p = findByHandle(t, a.handle);
       if (!p || p.id === t.principal.personId) return { data: { person: null }, text: `@${normalizeHandle(a.handle)} は見つかりませんでした。` };
       const c = getConnection(t, t.principal.personId, p.id);
-      return { data: { person: { personId: p.id, handle: p.handle, displayName: p.displayName, friendStatus: c?.status === "blocked" ? "blocked" : (c?.status ?? "none") } } };
+      // listConnections と同じく、断られたこと・相手にブロックされたことは見せない（自分がブロックしたときだけ blocked）
+      const visible = c && (c.status === "accepted" || c.status === "pending" || (c.status === "blocked" && c.blockedBy === t.principal.personId));
+      const friendStatus = visible ? c.status : "none";
+      return { data: { person: { personId: p.id, handle: p.handle, displayName: p.displayName, friendStatus } } };
     },
   },
   {
@@ -517,11 +548,62 @@ export const TOOLS: ToolDef[] = [
       "主人の頼みで、プロジェクト（scope.type=project）か会話（scope.type=thread）の共有設定を変えます。すぐ適用されます。先に souieba_policy_get で今の設定と revision を読み、rules 全体を渡してください（baseRevision はその revision）。rules を null にすると、会話の設定を消してプロジェクトの設定に戻します。targets の persons はフレンドの personId、groups はグループの groupId です。",
     input: z.strictObject({ scope: settingsScope, rules: ShareRulesSchema.nullable(), baseRevision: z.number().int().min(0) }),
     scope: "policy:write",
-    visibility: ["model"],
+    // 設定画面の「保存」もこのツールを呼ぶ
+    visibility: ["model", "app"],
     annotations: write(),
     handler: (t, a: { scope: SettingsScope; rules: unknown; baseRevision: number }) => {
       const r = saveSettings(t, t.principal.personId, a.scope, a.rules, a.baseRevision);
       return { data: r, text: `適用しました（${r.summary}）。` };
+    },
+  },
+  {
+    name: "souieba_feedback_send",
+    title: "Souieba への改善要求を送る",
+    description:
+      "主人が Souieba の不具合・要望・分かりにくい点を運営者に伝えたいときに呼びます。送る前に、送る文面を主人に見せて了承を得てください。主人に頼まれていないのに送ってはいけません（ツールが続けて失敗したときや、主人が Souieba の使い勝手に不満を言ったときは、送るかどうかを一度だけ聞いてかまいません）。秘密情報・他人の個人情報は書かないでください（見つけたものは伏せて保存します）。",
+    input: z.strictObject({
+      kind: z.enum(FEEDBACK_KINDS).describe("bug=不具合, request=要望, confusing=分かりにくい, other=その他"),
+      text: z.string().min(1).max(FEEDBACK_MAX_LENGTH).describe("何が起きたか・どうしてほしいか（主人の言葉に近い形で）"),
+      contextId: id("ctx").optional().describe("関係する近況があれば、その contextId"),
+      toolName: z.string().regex(/^souieba_[a-z_]{1,60}$/).optional().describe("不具合なら、直前に失敗したツールの名前"),
+      errorCode: z.string().regex(/^[a-z_]{1,60}$/).optional().describe("不具合なら、そのツールが返したエラーのコード"),
+    }),
+    // 書き込みだが、どの接続からも送れるよう、同意で外せない読み取りの scope にする（新しい scope だと、つなぎ直すまで送れない）
+    scope: "profile:read",
+    visibility: ["model"],
+    annotations: write({ openWorldHint: true }),
+    handler: (t, a: FeedbackInput) => {
+      const r = sendFeedback(t, t.principal, a, t.version);
+      return { data: r, text: `改善要求を送りました（feedbackId: ${r.feedbackId}）。対応の状態は souieba_feedback_list で確かめられます。` };
+    },
+  },
+  {
+    name: "souieba_feedback_list",
+    title: "送った改善要求の状態",
+    description: "主人が送った改善要求と、その状態（新規・対応中・対応済み・見送り）を新しい順に返します。対応済みになったものがあれば、主人に一言伝えてください。",
+    input: z.strictObject({ limit: z.number().int().min(1).max(50).optional() }),
+    scope: "profile:read",
+    visibility: ["model", "app"],
+    annotations: read,
+    handler: (t, a: { limit?: number }) => ({ data: { feedback: listMyFeedback(t, t.principal.personId, a.limit ?? 20) } }),
+  },
+  {
+    name: "souieba_improvement",
+    title: "改善のための記録",
+    description:
+      "「改善に協力する」の状態と、Souieba の改善のために残っている主人の近況の記録の数を返します（action=status）。主人に頼まれたら、残っている記録をすべて消します（action=delete_records）。協力するかどうかの切り替えは souieba_profile_update の improvementOptIn です。",
+    input: z.strictObject({ action: z.enum(["status", "delete_records"]).default("status") }),
+    scope: "profile:write",
+    visibility: ["model", "app"],
+    annotations: write({ destructiveHint: true, idempotentHint: true }),
+    handler: (t, a: { action: "status" | "delete_records" }) => {
+      const me = t.principal.personId;
+      if (a.action === "delete_records") {
+        const r = deleteMyRecords(t, me);
+        return { data: { ...improvementStatus(t, me), deleted: r.deleted }, text: `改善のための記録を ${r.deleted} 件消しました。` };
+      }
+      const s = improvementStatus(t, me);
+      return { data: s, text: `改善に協力する: ${s.optIn ? "オン" : "オフ"}。残っている記録: ${s.records} 件（${s.retentionDays} 日で自動で消えます）。` };
     },
   },
   {
@@ -590,114 +672,6 @@ export const TOOLS: ToolDef[] = [
     },
   },
   {
-    name: "souieba_app_save_settings",
-    title: "共有設定を保存",
-    description: "共有設定を保存します。すぐ適用されます（設定画面専用）。",
-    input: z.strictObject({ scope: settingsScope, rules: ShareRulesSchema.nullable(), baseRevision: z.number().int().min(0) }),
-    scope: "policy:write",
-    visibility: ["app"],
-    annotations: write(),
-    handler: (t, a: { scope: SettingsScope; rules: unknown; baseRevision: number }) => ({
-      data: saveSettings(t, t.principal.personId, a.scope, a.rules, a.baseRevision),
-    }),
-  },
-  {
-    name: "souieba_app_decide",
-    title: "確認待ちを確定・取り消し",
-    description: "0.8 までに作られた確認待ちの操作を、確定または取り消します（設定画面専用。新しい確認待ちは作られません）。",
-    input: z.strictObject({ pendingId: id("pnd"), decision: z.enum(["apply", "cancel"]) }),
-    scope: "policy:write",
-    visibility: ["app"],
-    annotations: write(),
-    handler: (t, a: { pendingId: string; decision: "apply" | "cancel" }) => {
-      // 設定画面（Web と、AI ホストの中の MCP Apps の画面）で本人が押したときだけ呼ばれる。
-      // visibility が app のツールをモデルに見せないのはホストの役目（docs/design/sharing.md）
-      return { data: decidePending(t, t.principal.personId, a.pendingId, a.decision) };
-    },
-  },
-  {
-    name: "souieba_app_project",
-    title: "プロジェクトの作成・変更・削除",
-    description: "プロジェクトを作る・名前を変える・削除する。会話の紐づけを外す（設定画面専用。souieba_project_manage と同じ）。",
-    input: z.strictObject({
-      action: z.enum(["create", "rename", "delete", "unbind"]),
-      projectId: id("prj").optional(),
-      bindingId: id("thr").optional(),
-      name: z.string().min(1).max(60).optional(),
-    }),
-    scope: "policy:write",
-    visibility: ["app"],
-    annotations: write({ destructiveHint: true }),
-    handler: (t, a) => manageProject(t, a),
-  },
-  {
-    name: "souieba_app_group",
-    title: "グループの操作",
-    description: "グループの操作（設定画面専用。souieba_group_manage と同じ）。",
-    input: z.strictObject({
-      action: z.enum(["create", "rename", "leave", "mute", "unmute", "remove_member", "set_role", "set_policy"]),
-      groupId: id("grp").optional(),
-      personId: id("per").optional(),
-      role: z.enum(["owner", "admin", "member"]).optional(),
-      name: z.string().min(1).max(60).optional(),
-      deniedClassifications: z.array(z.enum(CLASSIFICATIONS)).optional(),
-    }),
-    scope: "connections:write",
-    visibility: ["app"],
-    annotations: write({ destructiveHint: true }),
-    handler: (t, a) => manageGroup(t, { ...a, person: a.personId }),
-  },
-  {
-    name: "souieba_app_invite",
-    title: "招待の作成・取り消し",
-    description: "フレンドの招待リンク・グループの招待リンク・フレンドへのグループの直接招待を作る、または取り消す（設定画面専用）。",
-    input: z.strictObject({
-      action: z.enum(["create", "revoke"]),
-      kind: z.enum(["connection", "group"]).optional(),
-      groupId: id("grp").optional(),
-      inviteeId: id("per").optional(),
-      maxUses: z.number().int().min(1).max(100).optional(),
-      inviteId: id("ivt").optional(),
-    }),
-    scope: "connections:write",
-    visibility: ["app"],
-    annotations: write(),
-    handler: async (t, a) => {
-      const me = t.principal.personId;
-      if (a.action === "revoke") {
-        revokeInvite(t, me, a.inviteId ?? "");
-        return { data: { ok: true } };
-      }
-      if (a.kind === "group") {
-        return { data: await createInvite(t, me, { kind: "group", groupId: a.groupId ?? "", maxUses: a.maxUses ?? 10, inviteeId: a.inviteeId }) };
-      }
-      return { data: await createInvite(t, me, { kind: "connection" }) };
-    },
-  },
-  {
-    name: "souieba_app_connection",
-    title: "フレンド申請・承認・ブロック",
-    description: "フレンド申請を送る・応える・ブロックする・解除する、届いたグループへの招待に応える（設定画面専用）。",
-    input: z.strictObject({
-      personId: id("per").optional(),
-      handle: z.string().min(1).max(64).optional(),
-      response: z.enum(["request", "accept", "reject", "block", "unblock", "remove"]).optional(),
-      inviteId: id("ivt").optional(),
-      acceptInvite: z.boolean().optional(),
-    }),
-    scope: "connections:write",
-    visibility: ["app"],
-    annotations: write(),
-    handler: (t, a) => {
-      const me = t.principal.personId;
-      if (a.inviteId) return { data: respondGroupInvite(t, me, a.inviteId, a.acceptInvite ?? false) };
-      if (!a.response || (!a.personId && !a.handle)) throw forbidden("personId か handle と response を指定してください");
-      const other = resolvePerson(t, a.handle ?? a.personId!);
-      if (a.response === "request") return { data: requestConnection(t, me, other) };
-      return { data: respondConnection(t, me, other, a.response) };
-    },
-  },
-  {
     name: "souieba_app_history",
     title: "共有履歴とアクセス",
     description: "自分が送った近況の履歴と、接続中の AI ホストを返す（設定画面専用）。",
@@ -711,14 +685,48 @@ export const TOOLS: ToolDef[] = [
   },
 ];
 
+// Skill（Skills extension）も Prompts も使えないホスト（ChatGPT など）でも、同じ手順をツールで読めるようにする
+TOOLS.push({
+  name: "souieba_guide",
+  title: "使い方の手順",
+  description: `Souieba の使い方の手順を読みます。はじめての設定、近況の書き方、友人の近況の伝え方、フレンド、グループ、共有の見直しのときに、まずこれで手順を確かめてください。topic: ${SKILL_NAMES.join("・")}（省略すると一覧）。`,
+  input: z.strictObject({ topic: z.enum(SKILL_NAMES as [string, ...string[]]).optional() }),
+  scope: "profile:read",
+  visibility: ["model"],
+  annotations: read,
+  handler: (_t, a: { topic?: string }) => {
+    const g = guide(a.topic);
+    if (!g) throw notFound("その手順");
+    return { data: g, text: "text" in g ? g.text : undefined };
+  },
+});
+
 export const TOOL_MAP = new Map(TOOLS.map((t) => [t.name, t]));
+
+/**
+ * どのホストでも受け付けられる JSON Schema にする。OpenAI・Gemini 系のホストは JSON Schema の一部しか受け付けないので、
+ * $schema を外し、oneOf を anyOf に、const を1つだけの enum にし、Number.MAX_SAFE_INTEGER のような上限は外す
+ */
+export function portableSchema(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(portableSchema);
+  if (!node || typeof node !== "object") return node;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    if (k === "$schema") continue;
+    if (k === "oneOf") out.anyOf = portableSchema(v);
+    else if (k === "const") out.enum = [v];
+    else if ((k === "maximum" || k === "minimum") && typeof v === "number" && Math.abs(v) >= Number.MAX_SAFE_INTEGER) continue;
+    else out[k] = portableSchema(v);
+  }
+  return out;
+}
 
 export function toolList(includeAppOnly: boolean) {
   return TOOLS.filter((t) => includeAppOnly || t.visibility.includes("model")).map((t) => ({
     name: t.name,
     title: t.title,
     description: t.description,
-    inputSchema: z.toJSONSchema(t.input, { io: "input" }),
+    inputSchema: portableSchema(z.toJSONSchema(t.input, { io: "input" })),
     annotations: { title: t.title, ...t.annotations },
     _meta: {
       ui: { ...(t.ui || t.visibility.includes("app") ? { resourceUri: SETTINGS_RESOURCE_URI } : {}), visibility: t.visibility },

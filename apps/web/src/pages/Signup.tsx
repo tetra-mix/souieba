@@ -51,6 +51,11 @@ export function Signup({ registration }: { registration: "open" | "invite" | "cl
           <p className="m-0 text-[15px] text-muted">
             Passkey はこの端末と、同期しているパスワード管理アプリ（iCloud キーチェーン・Google パスワードマネージャーなど）に保存されます。メールでの復旧はないので、同期される場所に作るのがおすすめです。
           </p>
+          <Notice title="Souieba の改善への協力（Beta）">
+            <p>
+              Beta の間は、送った近況を本文ごと改善のための記録に残し、運営者が読むことがあります（90日で消えます）。アカウントの画面の「改善に協力する」で、いつでもオフにできます。
+            </p>
+          </Notice>
           <ErrorNotice error={error} />
           {error instanceof ApiError && error.status === 401 && (
             <p className="m-0 text-sm text-muted">時間が経ちすぎたときは、もう一度ボタンを押してください。</p>

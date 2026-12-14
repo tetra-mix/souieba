@@ -10,6 +10,8 @@ const EnvSchema = z.object({
   /** 新規登録。open は誰でも、invite は招待リンクからだけ（最初の1人を除く）、closed は止める */
   SOUIEBA_REGISTRATION: z.enum(["open", "invite", "closed"]).default("open"),
   SOUIEBA_MAX_ACCOUNTS: z.coerce.number().int().min(1).default(1000),
+  /** 管理画面（/admin）を使えるアカウントの ID（カンマ区切り）。空なら誰も使えない */
+  SOUIEBA_ADMIN_ACCOUNT_IDS: z.string().default(""),
 });
 
 export type Config = {
@@ -22,6 +24,8 @@ export type Config = {
   secretKey: Uint8Array;
   registration: "open" | "invite" | "closed";
   maxAccounts: number;
+  /** 管理画面を使えるアカウントの ID */
+  adminAccountIds: ReadonlySet<string>;
   /** http://localhost で動かしている（Cookie の Secure・__Host- を外す） */
   insecureDev: boolean;
 };
@@ -58,6 +62,11 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     secretKey,
     registration: e.SOUIEBA_REGISTRATION,
     maxAccounts: e.SOUIEBA_MAX_ACCOUNTS,
+    adminAccountIds: new Set(
+      e.SOUIEBA_ADMIN_ACCOUNT_IDS.split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
     insecureDev: url.protocol === "http:",
   };
 }

@@ -1,9 +1,9 @@
 name: Release
 
-# Actions の画面で main を選んで「Run workflow」を押すと、今の main の版（server.json などで揃えたもの）で
-# タグ（v3.0.0 など）と GitHub Release を作り、MCP Registry に io.github.tetra-mix/souieba を登録する。
-# 版は、dev への PR で apps/server/package.json・apps/server/src/app.ts・apps/web/package.json・
-# apps/web/src/mcp-app/bridge.ts・server.json をそろえて上げておき、dev を main にマージして Server のデプロイが終わってから押す。
+# 今の main の版（server.json などで揃えたもの）で、タグ（v3.0.0 など）と GitHub Release を作り、
+# MCP Registry に io.github.tetra-mix/souieba を登録する。
+# ふだんは Server ワークフローが、版を上げてデプロイしたあとに呼ぶ（workflow_call。ref に版を上げたコミットを渡す）。
+# 手で動かすときは、Actions の画面で main を選んで「Run workflow」を押す（今の main の先頭で作る）。
 # 動いているサーバ（/healthz）の版が main の版と違うときは止める（まだデプロイしていない版を登録しないため）。
 # Release 作成済み・登録済みの手順は飛ばすので、途中で失敗したら同じ main でもう一度押せばよい。
 # MCP Registry へは GitHub OIDC で登録するので、長期のトークンは使わない。
@@ -11,6 +11,12 @@ name: Release
 
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: タグを付けるコミット（Server ワークフローが版を上げたコミット）
+        type: string
+        required: true
 
 permissions: {}
 
@@ -31,12 +37,14 @@ jobs:
     permissions:
       contents: read
     outputs:
+      sha: ${{ steps.version.outputs.sha }}
       version: ${{ steps.version.outputs.version }}
       released: ${{ steps.version.outputs.released }}
       registered: ${{ steps.version.outputs.registered }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - id: version
         env:
@@ -46,6 +54,7 @@ jobs:
           version=$(node -p 'require("./server.json").version')
           node scripts/check-version.mjs "v$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
           # 動いているサーバが、この版になっているか
           url=$(sed -nE 's/^SOUIEBA_PUBLIC_URL = "(.*)"/\1/p' apps/server/wrangler.toml)
@@ -80,7 +89,8 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ needs.verify.outputs.version }}
-        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes --title "$TAG"
+          SHA: ${{ needs.verify.outputs.sha }}
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SHA" --generate-notes --title "$TAG"
 
   registry:
     needs: [verify, release]
@@ -97,6 +107,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       # mcp-publisher は版を固定し、Sigstore の署名を確かめてから使う

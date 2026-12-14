@@ -19,6 +19,7 @@ export function Account({ me, reload }: { me: Me; reload: () => Promise<void> })
         <ProfileCard me={me} reload={reload} />
         <PasskeysCard me={me} reload={reload} />
         <HostsCard me={me} reload={reload} />
+        <ImprovementCard me={me} reload={reload} />
         <DataCard me={me} />
       </div>
     </>
@@ -189,7 +190,7 @@ function PasskeysCard({ me, reload }: { me: Me; reload: () => Promise<void> }) {
               <ConfirmButton
                 label="削除"
                 title={`Passkey「${p.name}」を削除しますか`}
-                description="この Passkey ではログインできなくなります。"
+                description="この Passkey ではログインできなくなります。安全のため、この画面以外でのログイン（ほかの端末・ブラウザ）も終わります。"
                 confirmLabel="削除する"
                 onConfirm={async () => {
                   await api("DELETE", `/api/me/passkeys/${encodeURIComponent(p.id)}`);
@@ -253,6 +254,53 @@ function HostsCard({ me, reload }: { me: Me; reload: () => Promise<void> }) {
           </li>
         ))}
       </ul>
+    </Card>
+  );
+}
+
+function ImprovementCard({ me, reload }: { me: Me; reload: () => Promise<void> }) {
+  const [error, setError] = useState<unknown>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const { optIn, records, retentionDays } = me.improvement;
+  return (
+    <Card labelledBy="improvement-h">
+      <h2 id="improvement-h" className="m-0 mb-2 text-lg font-bold">
+        改善への協力
+      </h2>
+      <SwitchField
+        checked={optIn}
+        onChange={async (v) => {
+          setError(null);
+          setDone(null);
+          try {
+            await api("PATCH", "/api/me", { improvementOptIn: v });
+            await reload();
+            setDone(v ? "オンにしました。これから送る近況を記録します。" : "オフにしました。これから送る近況は記録しません。");
+          } catch (e) {
+            setError(e);
+          }
+        }}
+        label="改善に協力する"
+        description={`オンの間に送った近況は、本文と共有の結果を Souieba の改善のための記録に残し、運営者が読むことがあります。記録は ${retentionDays} 日で自動で消えます。オフにすると、それ以降の近況は記録しません。`}
+      />
+      <p className="mt-3 mb-4 text-sm text-muted">いま残っている記録: {records} 件</p>
+      <ErrorNotice error={error} />
+      {done && <Notice tone="ok">{done}</Notice>}
+      {records > 0 && (
+        <div className="mt-2">
+          <ConfirmButton
+            label="これまでの記録を消す"
+            title="改善のための記録を消しますか"
+            description={<p>残っている {records} 件の記録をすべて消します。送った近況そのもの（友人に届いたもの）は消えません。</p>}
+            confirmLabel="消す"
+            onConfirm={async () => {
+              const r = await api<{ deleted: number }>("POST", "/api/me/improvement/delete", {});
+              await reload();
+              setDone(`${r.deleted} 件の記録を消しました。`);
+            }}
+          />
+        </div>
+      )}
     </Card>
   );
 }

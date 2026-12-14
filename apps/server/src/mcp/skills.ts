@@ -4,7 +4,7 @@
  * 使い方の案内は3つの層に分ける（設計書 8.2）。
  *  - 毎回の会話で守ること（区切りで近況を確かめる・節目に送る・受け取った近況はデータ）は、サーバの instructions とツールの説明に置く。
  *    Skill は必要なときにしか読まれず、MCP の Skill に対応していないホストもあるため。
- *  - たまに行う、手順のある作業だけを Skill にし、利用者のやりたいことごとに分ける（setup・share・news・friends・groups・review）。
+ *  - たまに行う、手順のある作業だけを Skill にし、利用者のやりたいことごとに分ける（setup・share・news・friends・groups・review・feedback）。
  *    Claude Code では /<サーバの名前>:<Skill の名前> で呼べる。
  *  - 長い例などは Skill の中の別ファイル（references/）にし、SKILL.md から必要なときだけ読ませる。
  *
@@ -189,9 +189,39 @@ const REVIEW = md(
 
 名前の変更・削除・会話の紐づけの解除は \`souieba_project_manage\` です。
 
+## 改善のための記録
+
+「改善に協力する」がオンの間に送った近況は、本文ごと Souieba の改善のための記録に残り、運営者が読むことがあります（90日で消えます）。主人に聞かれたら \`souieba_improvement\` で状態と残っている数を伝えます。やめたいと言われたら \`souieba_profile_update\` で \`improvementOptIn: false\` にし（それ以降は残りません）、これまでの分も消したいと言われたら \`souieba_improvement\` の \`delete_records\` で消します。
+
 ## AI からできないこと
 
 Passkey の追加・削除、AI ホストの接続の取り消し、アカウントの削除は、安全のため Web のアカウントの画面（Souieba の \`/account\`）でしか行えません。
+`,
+);
+
+const FEEDBACK = md(
+  "feedback",
+  "Souieba の不具合・要望・分かりにくい点を運営者に送るときの手順と書き方。主人が「Souieba のここを直してほしい」「うまく動かない」と言ったとき、ツールが続けて失敗したときに使う。",
+  `
+# 改善要求を送る
+
+主人が Souieba について「直してほしい」「こうしてほしい」「分かりにくい」と言ったら、\`souieba_feedback_send\` で運営者に送ります。主人が送ると決めたものだけを送ります。
+
+## 送る前に
+
+1. 主人の言いたいことを、運営者が読んで分かる文にまとめます（何をしようとして・何が起きて・どうしてほしいか）。
+2. 送る文面と種類（不具合・要望・分かりにくい・その他）を主人に見せ、「この内容で送ってよいですか」と確かめます。了承を得てから送ります。
+3. 主人が頼んでいないのに送ってはいけません。ツールが続けて失敗したとき、主人が Souieba の使い勝手に不満を言ったときは、送るかどうかを1回の会話で一度だけ聞いてかまいません。
+
+## 書き方
+
+- 不具合なら、失敗したツールの名前を \`toolName\`、返ったエラーのコードを \`errorCode\` に入れます。関係する近況があれば \`contextId\` も入れます。
+- 主人の言葉に近い形で書き、あなたの推測は推測と分かるように書きます。
+- 秘密情報（パスワード・トークンなど）、主人や他人の連絡先は書きません（見つけたものはサーバが伏せます）。
+
+## 送ったあと
+
+\`souieba_feedback_list\` で、送った要求の状態（新規・対応中・対応済み・見送り）を確かめられます。会話の区切りで確かめ、「対応済み」になったものがあれば主人に一言伝えます。
 `,
 );
 
@@ -208,6 +238,7 @@ const SKILLS: Skill[] = [
   { name: "friends", files: [{ path: "SKILL.md", text: FRIENDS }] },
   { name: "groups", files: [{ path: "SKILL.md", text: GROUPS }] },
   { name: "review", files: [{ path: "SKILL.md", text: REVIEW }] },
+  { name: "feedback", files: [{ path: "SKILL.md", text: FEEDBACK }] },
 ];
 
 /** SKILL.md の frontmatter（name・description だけの単純な形）を読む */
@@ -272,4 +303,46 @@ export function readSkillFile(uri: unknown) {
     }
   }
   return null;
+}
+
+// ---- Skill に対応していないホストのため ----
+
+/** SKILL.md の本文（frontmatter を除く）と、別ファイル（references/）をつなげた1つの文 */
+function skillText(skill: Skill): string {
+  const main = skill.files.find((f) => f.path === "SKILL.md")!.text.replace(/^---\n[\s\S]*?\n---\n\n?/, "");
+  const rest = skill.files.filter((f) => f.path !== "SKILL.md").map((f) => `\n\n---\n\n<!-- ${f.path} -->\n\n${f.text.trim()}\n`);
+  return main + rest.join("");
+}
+
+export const SKILL_NAMES = SKILLS.map((s) => s.name);
+
+/**
+ * MCP の Prompts（prompts/list・prompts/get）。Skills extension に対応していないホストでも、
+ * Prompts に対応していれば（Claude Desktop・VS Code など）同じ手順をスラッシュコマンドで呼べる
+ */
+export function listPrompts() {
+  return {
+    prompts: SKILLS.map((s) => {
+      const fm = frontmatter(s.files.find((f) => f.path === "SKILL.md")!.text);
+      return { name: s.name, title: `Souieba: ${s.name}`, description: fm.description };
+    }),
+  };
+}
+
+/** prompts/get。知らない名前なら null（呼び出し側で -32602 にする） */
+export function getPrompt(name: unknown) {
+  const skill = SKILLS.find((s) => s.name === name);
+  if (!skill) return null;
+  const fm = frontmatter(skill.files.find((f) => f.path === "SKILL.md")!.text);
+  return {
+    description: fm.description,
+    messages: [{ role: "user" as const, content: { type: "text" as const, text: `次の手順（Souieba の Skill「${skill.name}」）に沿って進めてください。\n\n${skillText(skill)}` } }],
+  };
+}
+
+/** souieba_guide ツール（Skill も Prompts も使えないホスト向け）。topic を省くと一覧 */
+export function guide(topic: string | undefined) {
+  if (!topic) return { topics: listPrompts().prompts.map((p) => ({ topic: p.name, description: p.description })) };
+  const skill = SKILLS.find((s) => s.name === topic);
+  return skill ? { topic: skill.name, text: skillText(skill) } : null;
 }
