@@ -135,6 +135,16 @@ describe("改善要求", () => {
     expect(list.data.feedback[0]).not.toHaveProperty("adminNote");
   });
 
+  it("ゼロ幅文字を挟んだ秘密情報も伏せる", async () => {
+    const h = harness();
+    const { hostA } = await setup(h);
+    const r = await hostA.tool("souieba_feedback_send", { kind: "bug", text: "連絡は aoi\u200b@example.com、電話は 090\u200b-1234-5678 まで" });
+    const row = h.db.select().from(feedback).where(eq(feedback.id, r.data.feedbackId)).get()!;
+    expect(row.body).not.toContain("example.com");
+    expect(row.body).not.toContain("5678");
+    expect(row.body).not.toMatch(/\u200b/);
+  });
+
   it("関係する近況は、本人が送ったものだけを結びつける", async () => {
     const h = harness();
     const { b, send } = await setup(h);

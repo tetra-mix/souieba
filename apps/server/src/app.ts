@@ -469,6 +469,8 @@ export function createApp(deps: AppDeps) {
   });
   app.post("/api/admin/records/:id/reveal", async (c) => {
     const s = await admin(c);
+    // 誰の記録かを明かすいちばん強い操作なので、最近ログインしたことを求める（盗まれたセッションでは行えない）
+    requireRecentLogin(ctxOf(c), s);
     const b = await json(c, z.strictObject({ reason: z.string().trim().min(4).max(200) }));
     return c.json({ ok: true, data: revealAuthor(ctxOf(c), s.personId, c.req.param("id"), b.reason) });
   });

@@ -5,7 +5,7 @@
  *  - 改善要求: 一覧と状態の変更
  * 人は仮名（personId の HMAC）で出す。誰の記録かを知る必要があるときだけ、理由を書いて名前を出し、それも監査に残す。
  */
-import { and, desc, eq, gt, gte, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { accounts, activityDays, agentConnections, analysisRecords, auditEvents, deliveries, feedback, persons, sharedContexts } from "../db/schema.ts";
 import { b64url, hmacSha256 } from "../lib/crypto.ts";
@@ -25,10 +25,11 @@ export async function pseudonym(ctx: Ctx, personId: string): Promise<string> {
 }
 
 const count = (r: { n: number } | undefined) => r?.n ?? 0;
-const since = (ctx: Ctx, days: number) => new Date(ctx.now.getTime() - days * DAY_MS).toISOString();
 
 export function overview(ctx: Ctx, days: number) {
-  const from = since(ctx, days);
+  // 期間は今日を含めて days 日（UTC の0時から）。合計と日ごとの表の範囲をそろえる
+  const firstDay = new Date(ctx.now.getTime() - (days - 1) * DAY_MS).toISOString().slice(0, 10);
+  const from = `${firstDay}T00:00:00.000Z`;
   const db = ctx.db;
   const n = sql<number>`count(*)`;
   const day = (col: typeof sharedContexts.createdAt | typeof auditEvents.createdAt) => sql<string>`substr(${col}, 1, 10)`;
@@ -36,17 +37,16 @@ export function overview(ctx: Ctx, days: number) {
   const created = db
     .select({ day: day(sharedContexts.createdAt), n })
     .from(sharedContexts)
-    .where(gt(sharedContexts.createdAt, from))
+    .where(gte(sharedContexts.createdAt, from))
     .groupBy(day(sharedContexts.createdAt))
     .all();
   const rejected = db
     .select({ day: day(auditEvents.createdAt), n })
     .from(auditEvents)
-    .where(and(eq(auditEvents.action, "context.create"), eq(auditEvents.decision, "deny"), gt(auditEvents.createdAt, from)))
+    .where(and(eq(auditEvents.action, "context.create"), eq(auditEvents.decision, "deny"), gte(auditEvents.createdAt, from)))
     .groupBy(day(auditEvents.createdAt))
     .all();
-  // アクティブ: 期間の初日（今日を含めて days 日）から、MCP か Web で認証が通った人
-  const firstDay = new Date(ctx.now.getTime() - (days - 1) * DAY_MS).toISOString().slice(0, 10);
+  // アクティブ: 期間の初日から、MCP か Web で認証が通った人
   const active = db
     .select({ day: activityDays.day, n })
     .from(activityDays)
@@ -65,7 +65,7 @@ export function overview(ctx: Ctx, days: number) {
   const toolErrors = db
     .select({ tool: auditEvents.target, code: auditEvents.reason, n })
     .from(auditEvents)
-    .where(and(eq(auditEvents.action, "tool.error"), gt(auditEvents.createdAt, from)))
+    .where(and(eq(auditEvents.action, "tool.error"), gte(auditEvents.createdAt, from)))
     .groupBy(auditEvents.target, auditEvents.reason)
     .orderBy(desc(n))
     .limit(20)
@@ -77,15 +77,15 @@ export function overview(ctx: Ctx, days: number) {
     activeAccounts: count(
       db.select({ n: sql<number>`count(distinct ${activityDays.accountId})` }).from(activityDays).where(gte(activityDays.day, firstDay)).get(),
     ),
-    newAccounts: count(db.select({ n }).from(accounts).where(and(isNull(accounts.deletedAt), gt(accounts.createdAt, from))).get()),
+    newAccounts: count(db.select({ n }).from(accounts).where(and(isNull(accounts.deletedAt), gte(accounts.createdAt, from))).get()),
     connectedAccounts: count(
       db.select({ n: sql<number>`count(distinct ${agentConnections.accountId})` }).from(agentConnections).where(isNull(agentConnections.revokedAt)).get(),
     ),
     improvementOptIn: count(db.select({ n }).from(persons).where(and(isNull(persons.deletedAt), eq(persons.improvementOptIn, true))).get()),
     contexts: created.reduce((s, r) => s + r.n, 0),
     rejectedContexts: rejected.reduce((s, r) => s + r.n, 0),
-    deliveries: count(db.select({ n }).from(deliveries).where(gt(deliveries.createdAt, from)).get()),
-    told: count(db.select({ n }).from(deliveries).where(and(eq(deliveries.status, "told"), gt(deliveries.createdAt, from))).get()),
+    deliveries: count(db.select({ n }).from(deliveries).where(gte(deliveries.createdAt, from)).get()),
+    told: count(db.select({ n }).from(deliveries).where(and(eq(deliveries.status, "told"), gte(deliveries.createdAt, from))).get()),
     newFeedback: count(db.select({ n }).from(feedback).where(eq(feedback.status, "new")).get()),
     daily: [...byDay.values()],
     toolErrors: toolErrors.map((e) => ({ tool: e.tool ?? "不明", code: e.code ?? "不明", count: e.n })),

@@ -12,7 +12,7 @@ import { DAY_MS } from "../lib/time.ts";
 import { badRequest, tooManyRequests } from "../errors.ts";
 import { audit } from "./audit.ts";
 import type { Ctx, Principal } from "./context.ts";
-import { scanSecrets } from "./scanner.ts";
+import { removeInvisible, scanSecrets } from "./scanner.ts";
 
 /** 分析用の記録を残す日数 */
 export const ANALYSIS_RETENTION_DAYS = 90;
@@ -105,7 +105,8 @@ export type FeedbackInput = { kind: FeedbackKind; text: string; contextId?: stri
 
 /** 改善要求を受け付ける。本文は秘密情報らしき文字列を伏せてから残す */
 export function sendFeedback(ctx: Ctx, p: Principal, input: FeedbackInput, version: string) {
-  const text = input.text.normalize("NFKC").trim();
+  // 見えない文字を除いてから伏せる（ゼロ幅文字を挟んだ秘密情報も、検出したとおりに伏せられるように）
+  const text = removeInvisible(input.text.normalize("NFKC")).trim();
   if (text.length < 4) throw badRequest("too_short", "改善要求の本文が短すぎます。何が起きたか、どうしてほしいかを書いてください");
   if (text.length > FEEDBACK_MAX_LENGTH) throw badRequest("too_long", `改善要求の本文は ${FEEDBACK_MAX_LENGTH} 文字までです`);
   const since = new Date(ctx.now.getTime() - DAY_MS).toISOString();

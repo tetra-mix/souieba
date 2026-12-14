@@ -41,6 +41,9 @@ const RULES: { rule: string; pattern: RegExp }[] = [
 /** ゼロ幅文字・双方向制御文字など、見えないが文字列を分断できるもの */
 const INVISIBLE = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
 
+/** 見えない文字を取り除く（伏せ字にする前に。残すと scanSecrets の一致と元の文字列がずれて伏せられない） */
+export const removeInvisible = (text: string) => text.replace(INVISIBLE, "");
+
 /**
  * 全角の記号（＠・＝など）や、間に入れた見えない文字で検出を避けられないよう、
  * 元の文字列と、NFKC で正規化して見えない文字を除いた文字列の両方を調べる
