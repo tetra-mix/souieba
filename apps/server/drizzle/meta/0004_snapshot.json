@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "cf3718c5-ec57-4b73-ab5b-956593a0f78d",
+  "id": "7be2c7bf-8f3c-4d0e-9002-e7d2f25a9032",
   "prevId": "8173aa09-c1d2-4464-9dbe-8933256ef1d1",
   "tables": {
     "accounts": {
@@ -39,6 +39,46 @@
       "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "activity_days": {
+      "name": "activity_days",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "day": {
+          "name": "day",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "activity_days_day": {
+          "name": "activity_days_day",
+          "columns": [
+            "day"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "activity_days_account_id_day_pk": {
+          "columns": [
+            "account_id",
+            "day"
+          ],
+          "name": "activity_days_account_id_day_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },

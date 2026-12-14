@@ -34,15 +34,8 @@ export const journal = {
     {
       "idx": 4,
       "version": "6",
-      "when": 1796794712088,
+      "when": 1797242084807,
       "tag": "0004_improvement_loop",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "6",
-      "when": 1797241917003,
-      "tag": "0005_activity_days",
       "breakpoints": true
     }
   ]
@@ -53,6 +46,5 @@ export const migrations: Record<string, string> = {
   "m0001": "DROP TABLE `email_challenges`;--> statement-breakpoint\nDROP INDEX `accounts_email_unique`;--> statement-breakpoint\nALTER TABLE `accounts` DROP COLUMN `email`;--> statement-breakpoint\nALTER TABLE `auth_flows` DROP COLUMN `email`;",
   "m0002": "ALTER TABLE `invites` ADD `invitee_id` text;--> statement-breakpoint\nALTER TABLE `persons` ADD `handle` text;--> statement-breakpoint\nALTER TABLE `persons` ADD `discoverable` integer DEFAULT true NOT NULL;--> statement-breakpoint\nALTER TABLE `persons` ADD `friend_requests` text DEFAULT 'everyone' NOT NULL;--> statement-breakpoint\n-- 既存の人に仮のユーザー名を付ける（user + 16進8桁）。本人があとで変えられる\nUPDATE `persons` SET `handle` = 'user' || lower(hex(randomblob(4))) WHERE `handle` IS NULL AND `deleted_at` IS NULL;--> statement-breakpoint\nCREATE UNIQUE INDEX `persons_handle_unique` ON `persons` (`handle`);",
   "m0003": "ALTER TABLE `group_members` ADD `muted` integer DEFAULT false NOT NULL;",
-  "m0004": "CREATE TABLE `analysis_records` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`context_id` text,\n\t`owner_id` text NOT NULL,\n\t`client_name` text NOT NULL,\n\t`body` text,\n\t`classification` text NOT NULL,\n\t`sensitivity` text NOT NULL,\n\t`outcome` text NOT NULL,\n\t`reason` text,\n\t`recipients` integer DEFAULT 0 NOT NULL,\n\t`created_at` text NOT NULL\n);\n--> statement-breakpoint\nCREATE INDEX `analysis_records_created` ON `analysis_records` (`created_at`);--> statement-breakpoint\nCREATE INDEX `analysis_records_owner` ON `analysis_records` (`owner_id`);--> statement-breakpoint\nCREATE INDEX `analysis_records_context` ON `analysis_records` (`context_id`);--> statement-breakpoint\nCREATE TABLE `feedback` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`person_id` text NOT NULL,\n\t`kind` text NOT NULL,\n\t`body` text NOT NULL,\n\t`context_id` text,\n\t`tool_name` text,\n\t`error_code` text,\n\t`client_name` text NOT NULL,\n\t`version` text NOT NULL,\n\t`status` text NOT NULL,\n\t`admin_note` text,\n\t`created_at` text NOT NULL,\n\t`updated_at` text NOT NULL,\n\t`resolved_at` text\n);\n--> statement-breakpoint\nCREATE INDEX `feedback_status` ON `feedback` (`status`,`created_at`);--> statement-breakpoint\nCREATE INDEX `feedback_person` ON `feedback` (`person_id`,`created_at`);--> statement-breakpoint\nALTER TABLE `persons` ADD `improvement_opt_in` integer DEFAULT true NOT NULL;",
-  "m0005": "CREATE TABLE `activity_days` (\n\t`account_id` text NOT NULL,\n\t`day` text NOT NULL,\n\tPRIMARY KEY(`account_id`, `day`)\n);\n--> statement-breakpoint\nCREATE INDEX `activity_days_day` ON `activity_days` (`day`);"
+  "m0004": "CREATE TABLE `activity_days` (\n\t`account_id` text NOT NULL,\n\t`day` text NOT NULL,\n\tPRIMARY KEY(`account_id`, `day`)\n);\n--> statement-breakpoint\nCREATE INDEX `activity_days_day` ON `activity_days` (`day`);--> statement-breakpoint\nCREATE TABLE `analysis_records` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`context_id` text,\n\t`owner_id` text NOT NULL,\n\t`client_name` text NOT NULL,\n\t`body` text,\n\t`classification` text NOT NULL,\n\t`sensitivity` text NOT NULL,\n\t`outcome` text NOT NULL,\n\t`reason` text,\n\t`recipients` integer DEFAULT 0 NOT NULL,\n\t`created_at` text NOT NULL\n);\n--> statement-breakpoint\nCREATE INDEX `analysis_records_created` ON `analysis_records` (`created_at`);--> statement-breakpoint\nCREATE INDEX `analysis_records_owner` ON `analysis_records` (`owner_id`);--> statement-breakpoint\nCREATE INDEX `analysis_records_context` ON `analysis_records` (`context_id`);--> statement-breakpoint\nCREATE TABLE `feedback` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`person_id` text NOT NULL,\n\t`kind` text NOT NULL,\n\t`body` text NOT NULL,\n\t`context_id` text,\n\t`tool_name` text,\n\t`error_code` text,\n\t`client_name` text NOT NULL,\n\t`version` text NOT NULL,\n\t`status` text NOT NULL,\n\t`admin_note` text,\n\t`created_at` text NOT NULL,\n\t`updated_at` text NOT NULL,\n\t`resolved_at` text\n);\n--> statement-breakpoint\nCREATE INDEX `feedback_status` ON `feedback` (`status`,`created_at`);--> statement-breakpoint\nCREATE INDEX `feedback_person` ON `feedback` (`person_id`,`created_at`);--> statement-breakpoint\nALTER TABLE `persons` ADD `improvement_opt_in` integer DEFAULT true NOT NULL;"
 };
