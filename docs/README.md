@@ -24,6 +24,7 @@
 | [security.md](design/security.md) | 信頼境界、Safety Filter、入口の防御、保持と削除 |
 | [server.md](design/server.md) | Workers・Durable Object・DB・マイグレーション・テスト |
 | [web.md](design/web.md) | Web 画面と MCP Apps の設定画面（React + Tailwind + Base UI）とアクセシビリティ |
+| [admin.md](design/admin.md) | 管理画面、アクティブな人数、改善のための記録、改善要求 |
 | [deploy.md](deploy.md) | デプロイとリリースの手順 |
 
 ## 書き方

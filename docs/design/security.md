@@ -48,7 +48,7 @@ E2EE は使わない。中央のサーバ（Cloudflare の Worker と Durable Ob
 
 管理画面（`/admin`、API は `/api/admin/*`）は `SOUIEBA_ADMIN_ACCOUNT_IDS`（secret）のアカウントだけが使え、それ以外には 404 を返す。人は personId の HMAC の仮名で出す。本文を開く（`admin.record.view`）・仮名を外す（`admin.record.reveal`、理由が必須）・改善要求の状態を変える（`admin.feedback.update`）は監査ログに残す。
 
-管理画面のアクティブな人数は `activity_days`（アカウント × UTC の日付、1日1行）から数える。MCP のトークン検証（`agent_connections.last_used_at` と同じく1分に1回まで）と Web のセッション確認で記録し、何をしたかは残さない。
+管理画面のアクティブな人数は `activity_days`（詳しくは [admin.md](admin.md)）（アカウント × UTC の日付、1日1行）から数える。MCP のトークン検証（`agent_connections.last_used_at` と同じく1分に1回まで）と Web のセッション確認で記録し、何をしたかは残さない。
 
 ツール呼び出しは、ツール名・結果・時間だけを1行の JSON で Workers Logs に出し（本文・引数は出さない）、失敗は `tool.error` として監査ログに残して管理画面で数える。
 
