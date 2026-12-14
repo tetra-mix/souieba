@@ -273,3 +273,45 @@ export function readSkillFile(uri: unknown) {
   }
   return null;
 }
+
+// ---- Skill に対応していないホストのため ----
+
+/** SKILL.md の本文（frontmatter を除く）と、別ファイル（references/）をつなげた1つの文 */
+function skillText(skill: Skill): string {
+  const main = skill.files.find((f) => f.path === "SKILL.md")!.text.replace(/^---\n[\s\S]*?\n---\n\n?/, "");
+  const rest = skill.files.filter((f) => f.path !== "SKILL.md").map((f) => `\n\n---\n\n<!-- ${f.path} -->\n\n${f.text.trim()}\n`);
+  return main + rest.join("");
+}
+
+export const SKILL_NAMES = SKILLS.map((s) => s.name);
+
+/**
+ * MCP の Prompts（prompts/list・prompts/get）。Skills extension に対応していないホストでも、
+ * Prompts に対応していれば（Claude Desktop・VS Code など）同じ手順をスラッシュコマンドで呼べる
+ */
+export function listPrompts() {
+  return {
+    prompts: SKILLS.map((s) => {
+      const fm = frontmatter(s.files.find((f) => f.path === "SKILL.md")!.text);
+      return { name: s.name, title: `Souieba: ${s.name}`, description: fm.description };
+    }),
+  };
+}
+
+/** prompts/get。知らない名前なら null（呼び出し側で -32602 にする） */
+export function getPrompt(name: unknown) {
+  const skill = SKILLS.find((s) => s.name === name);
+  if (!skill) return null;
+  const fm = frontmatter(skill.files.find((f) => f.path === "SKILL.md")!.text);
+  return {
+    description: fm.description,
+    messages: [{ role: "user" as const, content: { type: "text" as const, text: `次の手順（Souieba の Skill「${skill.name}」）に沿って進めてください。\n\n${skillText(skill)}` } }],
+  };
+}
+
+/** souieba_guide ツール（Skill も Prompts も使えないホスト向け）。topic を省くと一覧 */
+export function guide(topic: string | undefined) {
+  if (!topic) return { topics: listPrompts().prompts.map((p) => ({ topic: p.name, description: p.description })) };
+  const skill = SKILLS.find((s) => s.name === topic);
+  return skill ? { topic: skill.name, text: skillText(skill) } : null;
+}
