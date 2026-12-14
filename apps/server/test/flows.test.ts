@@ -334,6 +334,9 @@ describe("OAuth と Remote MCP", () => {
     const list = await host.rpc("tools/list");
     const app = list.body.result.tools.find((t: any) => t.name === "souieba_app_snapshot");
     expect(app._meta.ui.visibility).toEqual(["app"]);
+    // 画面を出すのは settings_open だけ。近況の取得などの結果で設定画面が開かないように
+    const withUi = list.body.result.tools.filter((t: any) => t._meta.ui.resourceUri).map((t: any) => t.name);
+    expect(withUi).toEqual(["souieba_settings_open"]);
     const res = await host.rpc("resources/read", { uri: "ui://souieba/settings.html" });
     expect(res.body.result.contents[0].mimeType).toBe("text/html;profile=mcp-app");
   });

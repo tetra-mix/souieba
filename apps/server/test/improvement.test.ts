@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { activityDays, analysisRecords, feedback, persons } from "../src/db/schema.ts";
 import { DAY_MS } from "../src/lib/time.ts";
+import { VERSION } from "../src/app.ts";
 import { runRetention } from "../src/retention.ts";
 import { harness } from "./support/harness.ts";
 
@@ -125,7 +126,7 @@ describe("改善要求", () => {
     expect(r.ok).toBe(true);
     const row = h.db.select().from(feedback).where(eq(feedback.id, r.data.feedbackId)).get()!;
     expect(row.body).toBe("近況を送ると失敗する。連絡は [伏せました] まで");
-    expect(row).toMatchObject({ clientName: "Test Host", status: "new", toolName: "souieba_context_create", version: "3.0.0" });
+    expect(row).toMatchObject({ clientName: "Test Host", status: "new", toolName: "souieba_context_create", version: VERSION });
 
     makeAdmin(h, a.personId);
     await a.api("PATCH", `/api/admin/feedback/${r.data.feedbackId}`, { status: "done", adminNote: "安全の検査の説明を直した" });
