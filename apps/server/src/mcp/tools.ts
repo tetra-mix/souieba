@@ -729,7 +729,9 @@ export function toolList(includeAppOnly: boolean) {
     inputSchema: portableSchema(z.toJSONSchema(t.input, { io: "input" })),
     annotations: { title: t.title, ...t.annotations },
     _meta: {
-      ui: { ...(t.ui || t.visibility.includes("app") ? { resourceUri: SETTINGS_RESOURCE_URI } : {}), visibility: t.visibility },
+      // 画面（resourceUri）は、画面を開くツール（ui）だけに付ける。付けたツールの結果はホストが画面で表示するため、
+      // 画面から呼べるだけのツール（visibility の app）にまで付けると、近況の取得などのたびに設定画面が開いてしまう
+      ui: { ...(t.ui ? { resourceUri: SETTINGS_RESOURCE_URI } : {}), visibility: t.visibility },
       "souieba/scope": t.scope,
     },
   }));
