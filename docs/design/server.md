@@ -26,6 +26,7 @@
 | `SOUIEBA_REGISTRATION` | var | `open`（既定）・`invite`・`closed` |
 | `SOUIEBA_MAX_ACCOUNTS` | var | 登録の上限 |
 | `SOUIEBA_SECRET_KEY` | secret | 32バイトの base64。Webhook の秘密の暗号化と MCP セッション ID の署名 |
+| `SOUIEBA_ADMIN_ACCOUNT_IDS` | secret | 管理画面を使えるアカウントの ID（`acc_...`、カンマ区切り）。[admin.md](admin.md) |
 
 ## 関連するコード
 

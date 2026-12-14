@@ -19,6 +19,7 @@ import { fromB64url, b64url, newId, newSecret, sha256 } from "../lib/crypto.ts";
 import { DAY_MS, MINUTE_MS, isoAfter } from "../lib/time.ts";
 import { ApiError, badRequest, forbidden, notFound, unauthorized } from "../errors.ts";
 import { activeAccount, countAccounts, createAccount, personOfAccount } from "../services/account.ts";
+import { recordActivity } from "../services/activity.ts";
 import { audit } from "../services/audit.ts";
 import type { Ctx } from "../services/context.ts";
 import { isInviteUsable, usableInviteId } from "../services/invites.ts";
@@ -293,6 +294,7 @@ export async function readSession(ctx: Ctx, token: string | undefined) {
   const account = activeAccount(ctx, row.accountId);
   const person = account ? personOfAccount(ctx, row.accountId) : undefined;
   if (!account || !person) return null;
+  recordActivity(ctx, account.id);
   return { accountId: account.id, personId: person.id, createdAt: row.createdAt };
 }
 

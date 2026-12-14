@@ -251,7 +251,7 @@ describe("MCP の互換", () => {
     expect(init.body.result.capabilities.prompts).toBeDefined();
     expect(init.body.result.instructions).toContain("souieba_guide");
     const prompts = (await host.rpc("prompts/list")).body.result.prompts.map((p: any) => p.name);
-    expect(prompts).toEqual(["setup", "share", "news", "friends", "groups", "review"]);
+    expect(prompts).toEqual(["setup", "share", "news", "friends", "groups", "review", "feedback"]);
     const share = (await host.rpc("prompts/get", { name: "share" })).body.result;
     expect(share.messages[0].content.text).not.toMatch(/^---/);
     // 別ファイル（references/examples.md）も1つにまとめて渡す

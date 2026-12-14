@@ -21,6 +21,15 @@ SOUIEBA_PUBLIC_URL = "https://souieba.ryouma1128.workers.dev"
 # 新規登録は誰でも（Passkey を作るだけ）。invite で招待リンクからだけ（最初の1人を除く）、closed で停止
 SOUIEBA_REGISTRATION = "open"
 SOUIEBA_MAX_ACCOUNTS = "1000"
+# 管理画面（/admin）を使えるアカウントの ID は、公開リポジトリに置かないよう secret で入れる:
+#   pnpm exec wrangler secret put SOUIEBA_ADMIN_ACCOUNT_IDS   （acc_ で始まる ID。複数ならカンマ区切り）
+
+# Workers Logs。アクセスログとツール呼び出しのログ（1行1件の JSON。本文・トークンは出さない）をダッシュボードで検索する
+[observability]
+enabled = true
+
+[observability.logs]
+head_sampling_rate = 1
 
 [[durable_objects.bindings]]
 name = "INSTANCE"

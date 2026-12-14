@@ -12,6 +12,15 @@ import { getConnection, isConnected, listConnections, requestConnection, respond
 import type { Ctx, Principal } from "../services/context.ts";
 import { ackContext, createContext, getNextContext, revokeContext } from "../services/contexts.ts";
 import { EVENT_DEFINITIONS } from "../services/events.ts";
+import {
+  FEEDBACK_KINDS,
+  FEEDBACK_MAX_LENGTH,
+  type FeedbackInput,
+  deleteMyRecords,
+  improvementStatus,
+  listMyFeedback,
+  sendFeedback,
+} from "../services/improvement.ts";
 import { activeGroup, createGroup, leaveGroup, listMyGroups, membership, removeMember, renameGroup, setGroupMuted, setGroupPolicy, setRole, sharesActiveGroup } from "../services/groups.ts";
 import { createInvite, incomingGroupInvites, listInvites, respondGroupInvite, revokeInvite } from "../services/invites.ts";
 import { displayNames, findByHandle, getPerson, normalizeHandle, profileOf, updateProfile } from "../services/persons.ts";
@@ -27,7 +36,7 @@ import { SKILL_NAMES, guide } from "./skills.ts";
 
 export const SETTINGS_RESOURCE_URI = "ui://souieba/settings.html";
 
-export type ToolCtx = Ctx & { principal: Principal };
+export type ToolCtx = Ctx & { principal: Principal; version: string };
 
 export type ToolOutput = {
   data: unknown;
@@ -370,12 +379,13 @@ export const TOOLS: ToolDef[] = [
     name: "souieba_profile_update",
     title: "プロフィールを変える",
     description:
-      "主人の頼みで、表示名（displayName。友人に近況の差出人として見える名前）・ユーザー名（handle。重ならない名前で、フレンド申請に使う。小文字の英字・数字・_・. の 3〜32 文字）・検索で見つかるか（discoverable）・フレンド申請を受ける相手（friendRequests: everyone・groups・nobody）を変えます。渡したものだけ変わり、すぐ適用されます。",
+      "主人の頼みで、表示名（displayName。友人に近況の差出人として見える名前）・ユーザー名（handle。重ならない名前で、フレンド申請に使う。小文字の英字・数字・_・. の 3〜32 文字）・検索で見つかるか（discoverable）・フレンド申請を受ける相手（friendRequests: everyone・groups・nobody）・改善に協力するか（improvementOptIn。オンの間に作った近況は、本文ごと Souieba の改善のために運営者が読むことがある記録に残る。オフにするとそれ以降は残さない）を変えます。渡したものだけ変わり、すぐ適用されます。",
     input: z.strictObject({
       displayName: z.string().min(1).max(100).optional(),
       handle: z.string().min(1).max(64).optional(),
       discoverable: z.boolean().optional(),
       friendRequests: z.enum(["everyone", "groups", "nobody"]).optional(),
+      improvementOptIn: z.boolean().optional(),
     }),
     scope: "profile:write",
     visibility: ["model", "app"],
@@ -544,6 +554,56 @@ export const TOOLS: ToolDef[] = [
     handler: (t, a: { scope: SettingsScope; rules: unknown; baseRevision: number }) => {
       const r = saveSettings(t, t.principal.personId, a.scope, a.rules, a.baseRevision);
       return { data: r, text: `適用しました（${r.summary}）。` };
+    },
+  },
+  {
+    name: "souieba_feedback_send",
+    title: "Souieba への改善要求を送る",
+    description:
+      "主人が Souieba の不具合・要望・分かりにくい点を運営者に伝えたいときに呼びます。送る前に、送る文面を主人に見せて了承を得てください。主人に頼まれていないのに送ってはいけません（ツールが続けて失敗したときや、主人が Souieba の使い勝手に不満を言ったときは、送るかどうかを一度だけ聞いてかまいません）。秘密情報・他人の個人情報は書かないでください（見つけたものは伏せて保存します）。",
+    input: z.strictObject({
+      kind: z.enum(FEEDBACK_KINDS).describe("bug=不具合, request=要望, confusing=分かりにくい, other=その他"),
+      text: z.string().min(1).max(FEEDBACK_MAX_LENGTH).describe("何が起きたか・どうしてほしいか（主人の言葉に近い形で）"),
+      contextId: id("ctx").optional().describe("関係する近況があれば、その contextId"),
+      toolName: z.string().regex(/^souieba_[a-z_]{1,60}$/).optional().describe("不具合なら、直前に失敗したツールの名前"),
+      errorCode: z.string().regex(/^[a-z_]{1,60}$/).optional().describe("不具合なら、そのツールが返したエラーのコード"),
+    }),
+    // 書き込みだが、どの接続からも送れるよう、同意で外せない読み取りの scope にする（新しい scope だと、つなぎ直すまで送れない）
+    scope: "profile:read",
+    visibility: ["model"],
+    annotations: write({ openWorldHint: true }),
+    handler: (t, a: FeedbackInput) => {
+      const r = sendFeedback(t, t.principal, a, t.version);
+      return { data: r, text: `改善要求を送りました（feedbackId: ${r.feedbackId}）。対応の状態は souieba_feedback_list で確かめられます。` };
+    },
+  },
+  {
+    name: "souieba_feedback_list",
+    title: "送った改善要求の状態",
+    description: "主人が送った改善要求と、その状態（新規・対応中・対応済み・見送り）を新しい順に返します。対応済みになったものがあれば、主人に一言伝えてください。",
+    input: z.strictObject({ limit: z.number().int().min(1).max(50).optional() }),
+    scope: "profile:read",
+    visibility: ["model", "app"],
+    annotations: read,
+    handler: (t, a: { limit?: number }) => ({ data: { feedback: listMyFeedback(t, t.principal.personId, a.limit ?? 20) } }),
+  },
+  {
+    name: "souieba_improvement",
+    title: "改善のための記録",
+    description:
+      "「改善に協力する」の状態と、Souieba の改善のために残っている主人の近況の記録の数を返します（action=status）。主人に頼まれたら、残っている記録をすべて消します（action=delete_records）。協力するかどうかの切り替えは souieba_profile_update の improvementOptIn です。",
+    input: z.strictObject({ action: z.enum(["status", "delete_records"]).default("status") }),
+    scope: "profile:write",
+    visibility: ["model", "app"],
+    annotations: write({ destructiveHint: true, idempotentHint: true }),
+    handler: (t, a: { action: "status" | "delete_records" }) => {
+      const me = t.principal.personId;
+      if (a.action === "delete_records") {
+        const r = deleteMyRecords(t, me);
+        return { data: { ...improvementStatus(t, me), deleted: r.deleted }, text: `改善のための記録を ${r.deleted} 件消しました。` };
+      }
+      const s = improvementStatus(t, me);
+      return { data: s, text: `改善に協力する: ${s.optIn ? "オン" : "オフ"}。残っている記録: ${s.records} 件（${s.retentionDays} 日で自動で消えます）。` };
     },
   },
   {

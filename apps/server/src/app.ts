@@ -50,6 +50,8 @@ import { isLoopback, isPrivateOrLoopback, normalizeIp, rateLimitKey } from "./ne
 import { RateLimiter } from "./ratelimit.ts";
 import { deleteAccount, exportAccount, listAgentConnections, personOfAccount, revokeAgentConnection } from "./services/account.ts";
 import { updateProfile } from "./services/persons.ts";
+import { getRecord, isAdmin, listFeedback, listRecords, overview, revealAuthor, updateFeedback } from "./services/admin.ts";
+import { FEEDBACK_KINDS, FEEDBACK_STATUSES, deleteMyRecords, improvementStatus } from "./services/improvement.ts";
 import type { Ctx, Principal } from "./services/context.ts";
 import type { Fetcher } from "./services/events.ts";
 import { acceptInvite, previewInvite } from "./services/invites.ts";
@@ -84,7 +86,11 @@ export function createApp(deps: AppDeps) {
   const log = deps.log ?? ((line) => console.log(JSON.stringify(line)));
   const fetcher: Fetcher = deps.fetcher ?? ((req) => fetch(req));
   const box = new SecretBox(config.secretKey);
-  const mcpDeps: McpDeps = { version: VERSION, box, fetcher, loadSettingsHtml: deps.loadSettingsHtml };
+  // ツール呼び出しのログ。info は SOUIEBA_LOG_LEVEL が debug・info のときだけ出す
+  const toolLog = (line: Record<string, unknown>) => {
+    if (line.level !== "info" || config.logLevel === "debug" || config.logLevel === "info") log(line);
+  };
+  const mcpDeps: McpDeps = { version: VERSION, box, fetcher, loadSettingsHtml: deps.loadSettingsHtml, log: toolLog };
   const fetchFn = ((input: RequestInfo | URL, init?: RequestInit) => fetcher(new Request(input, init))) as typeof fetch;
 
   // Durable Object の中の制限（メモリ上）。入口（worker.ts）でも IP ごとに数える
@@ -366,6 +372,8 @@ export function createApp(deps: AppDeps) {
         handle: person.handle,
         discoverable: person.discoverable,
         friendRequests: person.friendRequests,
+        improvement: improvementStatus(ctx, person.id),
+        isAdmin: isAdmin(ctx, s.accountId),
         passkeys: passkeysOf(ctx, s.accountId).map((p) => ({ id: p.id, name: p.name, createdAt: p.createdAt, lastUsedAt: p.lastUsedAt, backedUp: p.backedUp })),
         agentConnections: listAgentConnections(ctx, s.accountId),
         recentLogin: s.createdAt > new Date(ctx.now.getTime() - RECENT_LOGIN_MS).toISOString(),
@@ -382,9 +390,18 @@ export function createApp(deps: AppDeps) {
         handle: z.string().max(64).optional(),
         discoverable: z.boolean().optional(),
         friendRequests: z.enum(["everyone", "groups", "nobody"]).optional(),
+        improvementOptIn: z.boolean().optional(),
       }),
     );
     return c.json({ ok: true, data: updateProfile(ctxOf(c), s.personId, b) });
+  });
+  // 「これまで送った分も消す」
+  app.post("/api/me/improvement/delete", async (c) => {
+    const s = await session(c);
+    await json(c, z.strictObject({}));
+    const ctx = ctxOf(c);
+    const r = deleteMyRecords(ctx, s.personId);
+    return c.json({ ok: true, data: { ...improvementStatus(ctx, s.personId), deleted: r.deleted } });
   });
   app.delete("/api/me/passkeys/:id", async (c) => {
     const s = await session(c);
@@ -459,12 +476,70 @@ export function createApp(deps: AppDeps) {
     }
   });
 
+  // ---- 管理画面の API。管理者でなければ、存在しないものとして 404 を返す ----
+  const admin = async (c: Context<Env>) => {
+    const s = await readSession(ctxOf(c), getCookie(c, sessionCookie));
+    if (!s || !isAdmin(ctxOf(c), s.accountId)) throw new ApiError(404, "not_found", "Not Found");
+    return s;
+  };
+  const DaysSchema = z.coerce.number().pipe(z.union([z.literal(7), z.literal(30), z.literal(90)]));
+  app.get("/api/admin/overview", async (c) => {
+    await admin(c);
+    const days = DaysSchema.safeParse(c.req.query("days") ?? 7);
+    if (!days.success) throw badRequest("invalid_arguments", "days は 7・30・90 のどれかです");
+    return c.json({ ok: true, data: overview(ctxOf(c), days.data) });
+  });
+  app.get("/api/admin/records", async (c) => {
+    await admin(c);
+    const q = z
+      .object({
+        outcome: z.enum(["shared", "not_shared", "rejected"]).optional(),
+        reason: z.string().max(100).optional(),
+        client: z.string().max(200).optional(),
+        q: z.string().max(200).optional(),
+        before: z.string().max(40).optional(),
+        limit: z.coerce.number().int().min(1).max(100).optional(),
+      })
+      .safeParse(Object.fromEntries(Object.entries(c.req.query()).filter(([, v]) => v !== "")));
+    if (!q.success) throw badRequest("invalid_arguments", "絞り込みの指定が不正です");
+    return c.json({ ok: true, data: await listRecords(ctxOf(c), q.data) });
+  });
+  app.get("/api/admin/records/:id", async (c) => {
+    const s = await admin(c);
+    return c.json({ ok: true, data: await getRecord(ctxOf(c), s.personId, c.req.param("id")) });
+  });
+  app.post("/api/admin/records/:id/reveal", async (c) => {
+    const s = await admin(c);
+    // 誰の記録かを明かすいちばん強い操作なので、最近ログインしたことを求める（盗まれたセッションでは行えない）
+    requireRecentLogin(ctxOf(c), s);
+    const b = await json(c, z.strictObject({ reason: z.string().trim().min(4).max(200) }));
+    return c.json({ ok: true, data: revealAuthor(ctxOf(c), s.personId, c.req.param("id"), b.reason) });
+  });
+  app.get("/api/admin/feedback", async (c) => {
+    await admin(c);
+    const q = z
+      .object({
+        status: z.enum(FEEDBACK_STATUSES).optional(),
+        kind: z.enum(FEEDBACK_KINDS).optional(),
+        before: z.string().max(40).optional(),
+        limit: z.coerce.number().int().min(1).max(100).optional(),
+      })
+      .safeParse(Object.fromEntries(Object.entries(c.req.query()).filter(([, v]) => v !== "")));
+    if (!q.success) throw badRequest("invalid_arguments", "絞り込みの指定が不正です");
+    return c.json({ ok: true, data: await listFeedback(ctxOf(c), q.data) });
+  });
+  app.patch("/api/admin/feedback/:id", async (c) => {
+    const s = await admin(c);
+    const b = await json(c, z.strictObject({ status: z.enum(FEEDBACK_STATUSES).optional(), adminNote: z.string().max(2000).optional() }));
+    return c.json({ ok: true, data: updateFeedback(ctxOf(c), s.personId, c.req.param("id"), b) });
+  });
+
   // Web の設定画面（MCP Apps と同じ画面）が呼ぶツール。設定画面専用のツールも、Passkey でログインした本人の操作として呼べる
   app.post("/api/app/call", async (c) => {
     const s = await session(c);
     const b = await json(c, z.strictObject({ name: z.string().max(100), arguments: z.record(z.string(), z.unknown()).optional() }));
     const principal: Principal = { accountId: s.accountId, personId: s.personId, connectionId: null, scopes: new Set(ALL_SCOPES), via: "web" };
-    const { out } = await callTool(ctxOf(c), principal, b.name, b.arguments ?? {}, "web");
+    const { out } = await callTool(ctxOf(c), principal, b.name, b.arguments ?? {}, "web", VERSION);
     return c.json({ ok: true, data: out.data, requestId: c.get("requestId") });
   });
 

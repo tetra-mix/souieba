@@ -247,12 +247,12 @@ describe("OAuth と Remote MCP", () => {
     expect(init.body.result.capabilities.resources).toBeDefined();
     // 毎回守ることは Skill ではなく instructions に置き、Skill の在りかを示す
     expect(init.body.result.instructions).toContain("souieba_context_get");
-    expect(init.body.result.instructions).toContain("setup・share・news・friends・groups・review");
+    expect(init.body.result.instructions).toContain("setup・share・news・friends・groups・review・feedback");
 
     const list = await host.rpc("skills/list", {});
     expect(list.body.result).toMatchObject({ resultType: "complete", cacheScope: "public" });
     const skills = list.body.result.skills as { uri: string; frontmatter: Record<string, string>; resources: { uri: string; digest: string; size: number }[] }[];
-    expect(skills.map((s) => s.frontmatter.name)).toEqual(["setup", "share", "news", "friends", "groups", "review"]);
+    expect(skills.map((s) => s.frontmatter.name)).toEqual(["setup", "share", "news", "friends", "groups", "review", "feedback"]);
 
     const tools = (await host.rpc("tools/list")).body.result.tools.map((t: any) => t.name);
     const { createHash } = await import("node:crypto");

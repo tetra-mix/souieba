@@ -30,6 +30,8 @@ export const persons = sqliteTable("persons", {
   discoverable: integer({ mode: "boolean" }).notNull().default(true),
   /** フレンド申請を受ける相手。everyone（全員）・groups（同じグループのメンバーだけ）・nobody（受けない） */
   friendRequests: text("friend_requests", { enum: ["everyone", "groups", "nobody"] }).notNull().default("everyone"),
+  /** 「改善に協力する」。オンの間に作った近況は、本文ごと分析用の記録（analysis_records）に残す。Beta の間は最初からオン */
+  improvementOptIn: integer("improvement_opt_in", { mode: "boolean" }).notNull().default(true),
   createdAt: text("created_at").notNull(),
   deletedAt: text("deleted_at"),
 });
@@ -386,6 +388,72 @@ export const eventOutbox = sqliteTable(
     createdAt: text("created_at").notNull(),
   },
   (t) => [index("event_outbox_due").on(t.status, t.nextAttemptAt)],
+);
+
+// ---- 改善のための記録 ----
+
+/**
+ * 分析用の記録。「改善に協力する」がオンの人が近況を作ったとき（共有を止めた・断ったときも）1件残す。
+ * 配信用の shared_contexts とは別に持ち、保持期間（90日）・撤回・アカウント削除・本人の「消す」で消す。
+ * 本文は秘密情報の検査を通ったものだけを入れる（秘密らしき文字列で断った近況は本文を残さない）
+ */
+export const analysisRecords = sqliteTable(
+  "analysis_records",
+  {
+    id: text().primaryKey(),
+    /** 作った近況。断ったときは null */
+    contextId: text("context_id"),
+    ownerId: text("owner_id").notNull(),
+    /** 近況を送った AI ホストの名前（OAuth クライアント名） */
+    clientName: text("client_name").notNull(),
+    body: text(),
+    classification: text().notNull(),
+    sensitivity: text({ enum: ["normal", "sensitive"] }).notNull(),
+    /** shared（誰かに届けた）・not_shared（設定で誰にも届けなかった）・rejected（安全の検査で断った） */
+    outcome: text({ enum: ["shared", "not_shared", "rejected"] }).notNull(),
+    /** 届けなかった・断った理由のコード（カンマ区切り） */
+    reason: text(),
+    recipients: integer().notNull().default(0),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("analysis_records_created").on(t.createdAt), index("analysis_records_owner").on(t.ownerId), index("analysis_records_context").on(t.contextId)],
+);
+
+/** 改善要求。本人が AI に頼んで MCP から送る。「改善に協力する」の設定とは別に、本人が送ると決めたもの */
+export const feedback = sqliteTable(
+  "feedback",
+  {
+    id: text().primaryKey(),
+    personId: text("person_id").notNull(),
+    kind: text({ enum: ["bug", "request", "confusing", "other"] }).notNull(),
+    body: text().notNull(),
+    contextId: text("context_id"),
+    /** 直前に使ったツールと、そのエラーのコード（あれば） */
+    toolName: text("tool_name"),
+    errorCode: text("error_code"),
+    clientName: text("client_name").notNull(),
+    /** 送ったときの Souieba の版 */
+    version: text().notNull(),
+    status: text({ enum: ["new", "in_progress", "done", "wontfix"] }).notNull(),
+    adminNote: text("admin_note"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    resolvedAt: text("resolved_at"),
+  },
+  (t) => [index("feedback_status").on(t.status, t.createdAt), index("feedback_person").on(t.personId, t.createdAt)],
+);
+
+/**
+ * 使った日。アクティブな人数を数えるために、アカウントごとに使った日（UTC の YYYY-MM-DD）だけを1日1行で残す。
+ * MCP（AI ホスト）か Web 画面で認証が通った日を数える。何をしたかは残さない。保持期間（90日）とアカウント削除で消す
+ */
+export const activityDays = sqliteTable(
+  "activity_days",
+  {
+    accountId: text("account_id").notNull(),
+    day: text().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.accountId, t.day] }), index("activity_days_day").on(t.day)],
 );
 
 // ---- 監査 ----

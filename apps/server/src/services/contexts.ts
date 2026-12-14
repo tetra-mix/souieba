@@ -13,6 +13,7 @@ import { badRequest, conflict, gone, notFound, tooManyRequests } from "../errors
 import { audit } from "./audit.ts";
 import { type Ctx, type Principal, requireConnectionId } from "./context.ts";
 import { enqueueContextAvailable } from "./events.ts";
+import { deleteRecordOfContext, recordContext } from "./improvement.ts";
 import { getPerson } from "./persons.ts";
 import { effectiveSettings, resolveRecipients } from "./policy.ts";
 import type { Classification } from "./policy-types.ts";
@@ -73,6 +74,16 @@ export function createContext(ctx: Ctx, p: Principal, input: CreateInput) {
   const safety = checkContextText(input.text);
   if (!safety.ok) {
     audit(ctx, { actorId: me, action: "context.create", target: binding.id, decision: "deny", reason: safety.reasons.join(",") });
+    // 断った理由を改善に使う。秘密情報・個人情報らしき文字列で断ったものは、本文を残さない
+    recordContext(ctx, p, {
+      contextId: null,
+      body: safety.reasons.some((r) => r.startsWith("secret:")) ? null : input.text.normalize("NFKC").replace(/\s+/g, " ").trim().slice(0, 1000),
+      classification: input.classification,
+      sensitivity: input.sensitivity,
+      outcome: "rejected",
+      reason: safety.reasons.join(","),
+      recipients: 0,
+    });
     throw badRequest("safety_rejected", `この近況は共有できません（${describeReasons(safety.reasons)}）。作業の様子を短い平文で書き直してください`, {
       reasons: safety.reasons,
     });
@@ -123,6 +134,15 @@ export function createContext(ctx: Ctx, p: Principal, input: CreateInput) {
     }));
     for (const part of chunks(rows, Math.floor(MAX_BOUND_PARAMS / 7))) if (part.length) ctx.db.insert(deliveries).values(part).run();
     for (const r of rows) enqueueContextAvailable(ctx, r.recipientId, { handle: newSecret("ctxh", 18), expiresAt, revision: 1 });
+    recordContext(ctx, p, {
+      contextId,
+      body: safety.text,
+      classification: input.classification,
+      sensitivity: input.sensitivity,
+      outcome: recipients.length > 0 ? "shared" : "not_shared",
+      reason,
+      recipients: recipients.length,
+    });
   });
   audit(ctx, { actorId: me, action: "context.create", target: contextId, reason: `recipients=${recipients.length}${reason ? `,${reason}` : ""}` });
   return { contextId, deliveredTo: recipients.length, duplicate: false, status: "active" as const, reason };
@@ -248,6 +268,7 @@ export function revokeContext(ctx: Ctx, me: string, contextId: string) {
     ctx.db.update(sharedContexts).set({ status: "revoked", body: null, revision: c.revision + 1 }).where(eq(sharedContexts.id, contextId)).run();
     ctx.db.update(deliveries).set({ status: "revoked", renderedBody: null, reservedUntil: null, reservedBy: null }).where(and(eq(deliveries.contextId, contextId), eq(deliveries.status, "pending"))).run();
     ctx.db.update(deliveries).set({ renderedBody: null }).where(eq(deliveries.contextId, contextId)).run();
+    deleteRecordOfContext(ctx, contextId);
   });
   audit(ctx, { actorId: me, action: "context.revoke", target: contextId });
   return { contextId, status: "revoked" as const, alreadyRevoked: false };
