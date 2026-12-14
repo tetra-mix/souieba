@@ -583,10 +583,20 @@ describe("共有と配信", () => {
     const h = harness();
     const { a, b, hostA } = await pair(h);
     const { bindingId } = await shareToB(h, a, hostA, b.personId);
-    for (const text of [`招待コードは inv_${"A1b2C3d4".repeat(4)} です`, `トークン sat_${"Z9y8X7w6".repeat(5)} を使った`]) {
+    for (const text of [`招待コードは inv_${"A1b2C3d4".repeat(4)} です`, `トークン sat_${"Z9y8X7w6".repeat(5)}abc を使った`]) {
       const r = await hostA.tool("souieba_context_create", { bindingId, text, classification: "progress", idempotencyKey: key() });
       expect(r.ok, text).toBe(false);
       expect(r.error.code).toBe("safety_rejected");
+    }
+  });
+
+  it("snake_case の識別子は Souieba のトークンと見なさない", async () => {
+    const h = harness();
+    const { a, b, hostA } = await pair(h);
+    const { bindingId } = await shareToB(h, a, hostA, b.personId);
+    for (const text of ["code_generation_pipeline_v2 を直した", "src/code_quality_checker_module.ts を整理した", "session_handler_refactoring_for_oauth_flow_v3_final を進めた"]) {
+      const r = await hostA.tool("souieba_context_create", { bindingId, text, classification: "progress", idempotencyKey: key() });
+      expect(r.ok, text).toBe(true);
     }
   });
 
@@ -780,6 +790,23 @@ describe("フレンドとグループ（Discord 型）", () => {
     const inv = (await hostB.tool("souieba_connections_list")).data.groupInvites[0];
     expect((await hostB.tool("souieba_group_invite_respond", { inviteId: inv.inviteId, accept: true })).data.joined).toBe(true);
     expect((await hostB.tool("souieba_connections_list")).data.groups.map((x: any) => x.name)).toEqual(["サークル"]);
+  });
+
+  it("外す前に届いていた名指しの招待では戻れない", async () => {
+    const h = harness();
+    const { b, hostA, hostB } = await pair(h);
+    const g = (await hostA.tool("souieba_group_manage", { action: "create", name: "サークル" })).data;
+    // 名指しの招待を受けたまま、リンクから参加する
+    expect((await hostA.tool("souieba_group_invite", { groupId: g.groupId, friend: b.personId })).ok).toBe(true);
+    const stale = (await hostB.tool("souieba_connections_list")).data.groupInvites[0];
+    const code = new URL((await hostA.tool("souieba_group_invite", { groupId: g.groupId })).data.url).hash.slice(1);
+    expect((await b.api("POST", "/api/invites/accept", { code })).status).toBe(200);
+    h.clock.advance(1000);
+    expect((await hostA.tool("souieba_group_manage", { action: "remove_member", groupId: g.groupId, person: b.personId })).ok).toBe(true);
+    expect((await hostB.tool("souieba_connections_list")).data.groupInvites).toHaveLength(0);
+    const r = await hostB.tool("souieba_group_invite_respond", { inviteId: stale.inviteId, accept: true });
+    expect(r.ok).toBe(false);
+    expect((await hostB.tool("souieba_connections_list")).data.groups).toHaveLength(0);
   });
 
   it("グループを抜けて招待で戻ると、ミュートは外れる", async () => {
