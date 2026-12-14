@@ -1,6 +1,6 @@
 /**
  * Workers と Node の両方で動くよう、Web Crypto だけを使う。
- * トークン・確認コード・招待コードは、DB にはハッシュだけを持つ。
+ * トークン・認可コード・招待コードは、DB にはハッシュだけを持つ。
  */
 const enc = new TextEncoder();
 
@@ -65,16 +65,6 @@ export async function timingSafeEqual(a: string, b: string): Promise<boolean> {
 export async function hmacSha256(key: Uint8Array, data: string): Promise<Uint8Array> {
   const k = await crypto.subtle.importKey("raw", key as BufferSource, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(data)));
-}
-
-/** 数字だけの確認コード（メール用）。剰余の偏りが出ないよう、範囲外の値は引き直す */
-export function numericCode(digits: number): string {
-  const max = 10 ** digits;
-  const limit = Math.floor(0xffffffff / max) * max;
-  for (;;) {
-    const [v] = crypto.getRandomValues(new Uint32Array(1));
-    if (v! < limit) return String(v! % max).padStart(digits, "0");
-  }
 }
 
 /**

@@ -25,8 +25,7 @@ export const SCOPES = {
   "context:write": { label: "近況を送る・撤回する", write: true },
   "project:bind": { label: "会話をプロジェクトに紐づける", write: true },
   "profile:write": { label: "表示名・ユーザー名・見つかり方を変える", write: true },
-  "connections:write": { label: "フレンド申請・承認・ブロック、グループとチャンネルの操作、招待", write: true },
-  "context:share": { label: "共有範囲を広げる", write: true },
+  "connections:write": { label: "フレンド申請・承認・ブロック、グループの操作、招待", write: true },
   "policy:write": { label: "共有設定・プロジェクトを変える（すぐ適用されます）", write: true },
   "events:manage": { label: "新着の通知（Webhook）を購読する", write: true },
 } as const;
@@ -497,6 +496,3 @@ export function wwwAuthenticate(ctx: Ctx, extra?: { error: string; scope?: strin
   return `Bearer ${parts.join(", ")}`;
 }
 
-export function oauthErrorBody(e: OAuthError) {
-  return { error: e.error, error_description: e.description };
-}

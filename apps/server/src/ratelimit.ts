@@ -25,12 +25,6 @@ export class RateLimiter {
     return cur.count <= this.limit;
   }
 
-  /** 上限に達しているか（数えずに確かめる） */
-  blocked(key: string, now: number): boolean {
-    const cur = this.hits.get(key);
-    return !!cur && cur.resetAt > now && cur.count >= this.limit;
-  }
-
   get size(): number {
     return this.hits.size;
   }
