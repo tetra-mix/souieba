@@ -111,7 +111,9 @@ export async function callTool(ctx: Ctx, principal: Principal, name: string, arg
   const tool = TOOL_MAP.get(name);
   const allowed =
     tool &&
-    (caller === "host" ? true : caller === "web" ? tool.visibility.includes("app") : tool.visibility.includes("model"));
+    (caller === "host" ||
+      (caller === "web" ? tool.visibility.includes("app") : tool.visibility.includes("model") || (tool.visibility.includes("app") && tool.annotations.readOnlyHint)));
+  // MCP Apps 対応を宣言しないホスト（ChatGPT）の画面からも、読むだけの画面専用ツールは呼べるようにする
   if (!tool || !allowed) throw new ApiError(404, "unknown_tool", `不明なツールです: ${name}`);
   requireScope(principal, tool.scope);
   const parsed = tool.input.safeParse(args ?? {});
@@ -249,7 +251,7 @@ async function dispatch(ctx: Ctx, deps: McpDeps, principal: Principal, msg: Json
     case "completion/complete":
       return { body: rpcResult(id, { completion: { values: [], hasMore: false } }) };
     case "tools/list":
-      return { body: rpcResult(id, { tools: toolList(ui) }) };
+      return { body: rpcResult(id, { tools: toolList() }) };
     case "tools/call": {
       const params = (msg.params ?? {}) as { name?: unknown; arguments?: unknown };
       if (typeof params.name !== "string") return { body: rpcError(id, -32602, "Invalid params") };
@@ -304,7 +306,13 @@ async function dispatch(ctx: Ctx, deps: McpDeps, principal: Principal, msg: Json
               mimeType: UI_MIME,
               text: await deps.loadSettingsHtml(),
               // 画面は外部と通信しない（データはすべてホスト経由のツール呼び出しで取る）
-              _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] }, prefersBorder: true } },
+              _meta: {
+                ui: { csp: { connectDomains: [], resourceDomains: [] }, prefersBorder: true },
+                // ChatGPT の互換のキー
+                "openai/widgetCSP": { connect_domains: [], resource_domains: [] },
+                "openai/widgetPrefersBorder": true,
+                "openai/widgetDescription": "Souieba の共有の設定画面。プロジェクトごとの共有先、フレンド、グループ、招待を確認・変更できます。",
+              },
             },
           ],
         }),
