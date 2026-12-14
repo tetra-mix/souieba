@@ -134,6 +134,42 @@ export async function handleMcpMessage(
   msg: JsonRpcRequest,
   headers: { session?: string; protocolVersion?: string },
 ): Promise<{ body: unknown; sessionId?: string; status?: number } | null> {
+  // ホストごとの不具合を追えるよう、メソッドと結果だけを1行で出す（引数・本文は出さない。resources/read だけ URI を出す）
+  const started = Date.now();
+  const line: Record<string, unknown> = { level: "info", msg: "mcp", method: msg.method, requestId: ctx.requestId };
+  if (msg.method === "resources/read") line.uri = (msg.params as { uri?: unknown } | undefined)?.uri;
+  if (msg.method === "initialize") {
+    const p = msg.params as { clientInfo?: { name?: unknown; version?: unknown }; capabilities?: unknown; protocolVersion?: unknown } | undefined;
+    line.client = p?.clientInfo?.name;
+    line.clientVersion = p?.clientInfo?.version;
+    line.protocolVersion = p?.protocolVersion;
+    line.ui = hostSupportsUi(p?.capabilities);
+    line.extensions = Object.keys((p?.capabilities as { extensions?: object } | undefined)?.extensions ?? {});
+  } else {
+    // このホストを MCP Apps 対応として扱っているか（Session ID の有無と、その中の ui）
+    line.session = !!headers.session;
+    line.ui = principal.connectionId ? ((await readSession(ctx.config.secretKey, headers.session, principal.connectionId))?.ui ?? false) : false;
+  }
+  try {
+    const out = await handleMcpMessageInner(ctx, deps, principal, msg, headers);
+    const err = (out?.body as { error?: { code?: number; message?: string } } | undefined)?.error;
+    if (err) Object.assign(line, { level: "warn", error: err.code, message: err.message });
+    if (out?.status) line.status = out.status;
+    deps.log?.({ ...line, ms: Date.now() - started });
+    return out;
+  } catch (e) {
+    deps.log?.({ ...line, level: "error", error: e instanceof ApiError ? e.code : "internal", message: e instanceof Error ? e.message : String(e), ms: Date.now() - started });
+    throw e;
+  }
+}
+
+async function handleMcpMessageInner(
+  ctx: Ctx,
+  deps: McpDeps,
+  principal: Principal,
+  msg: JsonRpcRequest,
+  headers: { session?: string; protocolVersion?: string },
+): Promise<{ body: unknown; sessionId?: string; status?: number } | null> {
   const id = msg.id;
   const isNotification = id === undefined;
   if (isNotification) return null;
