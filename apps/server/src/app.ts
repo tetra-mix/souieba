@@ -56,7 +56,7 @@ import type { Ctx, Principal } from "./services/context.ts";
 import type { Fetcher } from "./services/events.ts";
 import { acceptInvite, previewInvite } from "./services/invites.ts";
 
-export const VERSION = "3.1.1";
+export const VERSION = "3.1.2";
 
 export type Env = { Variables: { clientIp: string; requestId: string } };
 
