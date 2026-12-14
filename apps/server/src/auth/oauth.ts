@@ -108,8 +108,20 @@ function redirectUriMatches(registered: string[], requested: string): boolean {
   });
 }
 
-/** アプリ独自のスキームとして受けないもの（ブラウザの中で動いたり、別の意味を持ったりする） */
-const BLOCKED_SCHEMES = new Set(["javascript:", "data:", "vbscript:", "file:", "blob:", "about:", "filesystem:", "ws:", "wss:", "ftp:", "mailto:", "tel:", "sms:", "intent:", "chrome:", "chrome-extension:", "moz-extension:", "view-source:"]);
+/**
+ * アプリ独自のスキームは許可リストで受ける。RFC 8252 7.1 の逆ドメイン（com.example.app: のように . を含む）か、
+ * 実在する AI ホストのスキームだけ。OS のプロトコルハンドラ（ms-msdt:・search-ms: など）を起動させないため
+ */
+const KNOWN_APP_SCHEMES = new Set(["cursor:", "vscode:", "vscode-insiders:", "windsurf:"]);
+const isAppScheme = (protocol: string) =>
+  KNOWN_APP_SCHEMES.has(protocol) || (/^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+:$/.test(protocol) && !protocol.startsWith("ms-"));
+
+/** 同意画面に出す戻り先。https・ループバックはホスト、アプリ独自のスキームはスキームとホスト・パスまで出す（ホストだけでは偽れる） */
+export function redirectTarget(raw: string): { redirectHost: string; redirectApp: boolean } {
+  const u = new URL(raw);
+  if (u.protocol === "https:" || u.protocol === "http:") return { redirectHost: u.host, redirectApp: false };
+  return { redirectHost: `${u.protocol}${u.host ? `//${u.host}` : ""}${u.pathname}`, redirectApp: true };
+}
 
 /**
  * リダイレクト先。https、手元のアプリ用のループバック（http://127.0.0.1 など）、
@@ -125,7 +137,7 @@ function validRedirectUri(raw: string): boolean {
   if (u.hash || u.username || u.password) return false;
   if (u.protocol === "https:") return true;
   if (u.protocol === "http:") return LOOPBACK_HOSTS.includes(u.hostname);
-  return /^[a-z][a-z0-9+.-]*:$/.test(u.protocol) && !BLOCKED_SCHEMES.has(u.protocol);
+  return isAppScheme(u.protocol);
 }
 
 const RegistrationSchema = z.object({

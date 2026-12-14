@@ -3,6 +3,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { redirectTarget } from "../src/auth/oauth.ts";
 import { edgeGuard, isDynamicPath } from "../src/edge.ts";
 import { PUBLIC_URL, harness } from "./support/harness.ts";
 
@@ -73,9 +74,17 @@ describe("OAuth の互換", () => {
     const h = harness();
     expect((await register(h, { redirect_uris: ["cursor://anysphere.cursor-mcp/oauth/callback"] })).status).toBe(201);
     expect((await register(h, { redirect_uris: ["com.example.app:/oauth/callback"] })).status).toBe(201);
-    for (const bad of ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "http://evil.example.com/cb"]) {
+    expect((await register(h, { redirect_uris: ["vscode://anthropic.claude/cb"] })).status).toBe(201);
+    // 許可リストにないもの（OS のプロトコルハンドラなど）は断る
+    for (const bad of ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "http://evil.example.com/cb", "ms-msdt:/id?x", "search-ms:query=x", "shell:startup", "evil://claude.ai/cb", "ms-office.cmd:/x"]) {
       expect((await register(h, { redirect_uris: [bad] })).status).toBe(400);
     }
+  });
+
+  it("同意画面の戻り先は、アプリ独自のスキームならスキームとパスまで出す", () => {
+    expect(redirectTarget("https://claude.ai/api/mcp/auth_callback")).toEqual({ redirectHost: "claude.ai", redirectApp: false });
+    expect(redirectTarget("cursor://anysphere.cursor-mcp/oauth/callback")).toEqual({ redirectHost: "cursor://anysphere.cursor-mcp/oauth/callback", redirectApp: true });
+    expect(redirectTarget("com.example.app:/oauth/callback")).toEqual({ redirectHost: "com.example.app:/oauth/callback", redirectApp: true });
   });
 
   it("リフレッシュで、許可していない scope を送り直しても断らずに除く", async () => {
@@ -179,6 +188,31 @@ describe("MCP の互換", () => {
     const body = (await res.json()) as any[];
     expect(body.map((b) => b.id)).toEqual([1, 2]);
     expect(body[1].result.tools.length).toBeGreaterThan(0);
+  });
+
+  it("バッチのレート制限はメッセージの数で数え、scope の不足はそのメッセージだけのエラーにする", async () => {
+    const h = harness();
+    const a = await h.signup("あおい");
+    const host = await h.connectHost(a, { ui: false, scopes: ["context:read"] });
+    const send = (body: unknown) =>
+      h.app.request(`${PUBLIC_URL}/mcp`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${host.accessToken}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify(body),
+      });
+    const mixed = await send([
+      { jsonrpc: "2.0", id: 1, method: "ping" },
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "souieba_policy_set", arguments: {} } },
+    ]);
+    expect(mixed.status).toBe(200);
+    const body = (await mixed.json()) as any[];
+    expect(body[0]).toMatchObject({ id: 1, result: {} });
+    expect(body[1]).toMatchObject({ id: 2, error: { code: -32001, data: { code: "insufficient_scope" } } });
+
+    const pings = Array.from({ length: 20 }, (_, i) => ({ jsonrpc: "2.0", id: i, method: "ping" }));
+    const statuses: number[] = [];
+    for (let i = 0; i < 7; i++) statuses.push((await send(pings)).status);
+    expect(statuses).toContain(429);
   });
 
   it("text/event-stream だけを受け付けるホストには、SSE の1イベントで答える", async () => {

@@ -20,6 +20,7 @@ import {
   decideAuthorize,
   protectedResourceMetadata,
   registerClient,
+  redirectTarget,
   revokeToken,
   tokenRequest,
   wwwAuthenticate,
@@ -224,6 +225,8 @@ export function createApp(deps: AppDeps) {
       // 2025-03-26 の作法のホストは、複数のメッセージを配列（バッチ）でまとめて送ることがある
       if (Array.isArray(msg)) {
         if (msg.length === 0 || msg.length > 20) return reply(invalid, 400);
+        // レート制限はメッセージの数だけ数える（1回目は上で数えた）。バッチで上限をすり抜けられないように
+        for (let i = 1; i < msg.length; i++) if (!limits.mcp.take(principal.connectionId!, Date.now())) throw tooManyRequests();
         const results: unknown[] = [];
         for (const m of msg) {
           if (isResponse(m)) continue;
@@ -232,8 +235,15 @@ export function createApp(deps: AppDeps) {
             continue;
           }
           if ((m as { method: string }).method === "initialize") return reply(invalid, 400);
-          const out = await handleMcpMessage(ctx, mcpDeps, principal, m as never, headers);
-          if (out) results.push(out.body);
+          try {
+            const out = await handleMcpMessage(ctx, mcpDeps, principal, m as never, headers);
+            if (out) results.push(out.body);
+          } catch (e) {
+            // 先に処理したメッセージの結果を失わないよう、scope の不足はそのメッセージだけのエラーにする
+            if (!(e instanceof ApiError && e.code === "insufficient_scope")) throw e;
+            const id = (m as { id?: unknown }).id ?? null;
+            results.push({ jsonrpc: "2.0", id, error: { code: -32001, message: e.message, data: { code: e.code, scope: String(e.details?.scope ?? "") } } });
+          }
         }
         return results.length ? reply(results) : c.body(null, 202);
       }
@@ -431,7 +441,7 @@ export function createApp(deps: AppDeps) {
       if (!r.ok) return c.json({ ok: true, data: { redirect: r.redirect } });
       return c.json({
         ok: true,
-        data: { client: r.client, redirectHost: new URL(r.redirectUri).host, scopes: r.scopes.map((s) => ({ scope: s, ...SCOPES[s] })) },
+        data: { client: r.client, ...redirectTarget(r.redirectUri), scopes: r.scopes.map((s) => ({ scope: s, ...SCOPES[s] })) },
       });
     } catch (e) {
       if (e instanceof OAuthError) throw badRequest(e.error, e.description);
