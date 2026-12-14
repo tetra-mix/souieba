@@ -5,6 +5,7 @@
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   accounts,
+  activityDays,
   agentConnections,
   auditEvents,
   bindings,
@@ -35,6 +36,7 @@ import { listConnections } from "./connections.ts";
 import type { Ctx } from "./context.ts";
 import { stopSubscriptionsForConnection } from "./events.ts";
 import { listMyGroups } from "./groups.ts";
+import { deleteImprovementDataOf, improvementStatus, listMyFeedback } from "./improvement.ts";
 import { newHandle, updateProfile, validDisplayName } from "./persons.ts";
 import { contextHistory } from "./settings.ts";
 import { listBindings, listProjects } from "./projects.ts";
@@ -169,6 +171,8 @@ export function exportAccount(ctx: Ctx, accountId: string, personId: string) {
     threads,
     sharedContexts: contextHistory(ctx, personId, 100),
     receivedDeliveries: received,
+    improvement: improvementStatus(ctx, personId),
+    feedback: listMyFeedback(ctx, personId, 100),
     auditLog,
   };
 }
@@ -195,10 +199,12 @@ export function deleteAccount(ctx: Ctx, accountId: string, personId: string) {
     ctx.db.delete(shareSettings).where(eq(shareSettings.ownerId, personId)).run();
     ctx.db.update(pendingActions).set({ status: "cancelled", decidedAt: now }).where(and(eq(pendingActions.personId, personId), eq(pendingActions.status, "pending"))).run();
     ctx.db.update(subscriptions).set({ status: "stopped", updatedAt: now }).where(eq(subscriptions.personId, personId)).run();
+    deleteImprovementDataOf(ctx, personId);
     endAgentSessions(ctx, accountId);
     ctx.db.update(agentConnections).set({ revokedAt: now }).where(and(eq(agentConnections.accountId, accountId), isNull(agentConnections.revokedAt))).run();
     ctx.db.delete(passkeys).where(eq(passkeys.accountId, accountId)).run();
     ctx.db.delete(webSessions).where(eq(webSessions.accountId, accountId)).run();
+    ctx.db.delete(activityDays).where(eq(activityDays.accountId, accountId)).run();
     ctx.db.update(persons).set({ displayName: "削除されたユーザー", handle: null, discoverable: false, deletedAt: now }).where(eq(persons.id, personId)).run();
     ctx.db.update(accounts).set({ deletedAt: now }).where(eq(accounts.id, accountId)).run();
   });

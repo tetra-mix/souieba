@@ -53,7 +53,7 @@ export type FriendRequestPolicy = "everyone" | "groups" | "nobody";
 export function updateProfile(
   ctx: Ctx,
   personId: string,
-  input: { displayName?: string; handle?: string; discoverable?: boolean; friendRequests?: FriendRequestPolicy },
+  input: { displayName?: string; handle?: string; discoverable?: boolean; friendRequests?: FriendRequestPolicy; improvementOptIn?: boolean },
 ) {
   const set: Partial<typeof persons.$inferInsert> = {};
   if (input.displayName !== undefined) set.displayName = validDisplayName(input.displayName);
@@ -65,6 +65,8 @@ export function updateProfile(
   }
   if (input.discoverable !== undefined) set.discoverable = input.discoverable;
   if (input.friendRequests !== undefined) set.friendRequests = input.friendRequests;
+  // 「改善に協力する」。オフにしたら、それ以降の近況は分析用の記録に残さない（それまでの分は消さない）
+  if (input.improvementOptIn !== undefined) set.improvementOptIn = input.improvementOptIn;
   if (Object.keys(set).length > 0) {
     ctx.db.update(persons).set(set).where(eq(persons.id, personId)).run();
     audit(ctx, { actorId: personId, action: "person.update", target: personId, reason: Object.keys(set).join(",") });
@@ -74,7 +76,14 @@ export function updateProfile(
 
 export function profileOf(ctx: Ctx, personId: string) {
   const p = requirePerson(ctx, personId);
-  return { personId: p.id, displayName: p.displayName, handle: p.handle, discoverable: p.discoverable, friendRequests: p.friendRequests };
+  return {
+    personId: p.id,
+    displayName: p.displayName,
+    handle: p.handle,
+    discoverable: p.discoverable,
+    friendRequests: p.friendRequests,
+    improvementOptIn: p.improvementOptIn,
+  };
 }
 
 /** 表示名とユーザー名（相手を見せるとき） */

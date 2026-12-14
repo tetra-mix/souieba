@@ -2,17 +2,22 @@
  * 保持期間の処理（毎日 cron で呼ぶ）。設計書 7 章の既定値:
  *  Shared Context 90 日・Delivery 30 日・監査 180 日・削除したアカウントは 30 日以内に物理削除。
  *  期限切れの確認コード・登録の途中の状態・認可コード・トークン・セッション・確認待ちも消す。
+ *  改善のための記録は 90 日、対応済み・見送りにした改善要求は 180 日で消す。
  */
 import { and, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import type { DB } from "./db/index.ts";
+import { ANALYSIS_RETENTION_DAYS, FEEDBACK_RETENTION_DAYS } from "./services/improvement.ts";
 import {
   accounts,
+  activityDays,
   agentConnections,
+  analysisRecords,
   auditEvents,
   authFlows,
   bindings,
   deliveries,
   eventOutbox,
+  feedback,
   invites,
   oauthClients,
   oauthCodes,
@@ -32,6 +37,7 @@ export const RETENTION = {
   auditDays: 180,
   deletedAccountDays: 30,
   settingsHistoryDays: 180,
+  activityDays: 90,
 };
 
 const ago = (now: Date, days: number) => new Date(now.getTime() - days * DAY_MS).toISOString();
@@ -51,6 +57,9 @@ export function runRetention(db: DB, now: Date) {
     out.contexts = count(db.delete(sharedContexts).where(lt(sharedContexts.createdAt, ago(now, RETENTION.contextDays))).run());
     out.deliveries = count(db.delete(deliveries).where(lt(deliveries.createdAt, ago(now, RETENTION.deliveryDays))).run());
     out.audit = count(db.delete(auditEvents).where(lt(auditEvents.createdAt, ago(now, RETENTION.auditDays))).run());
+    out.analysisRecords = count(db.delete(analysisRecords).where(lt(analysisRecords.createdAt, ago(now, ANALYSIS_RETENTION_DAYS))).run());
+    db.delete(activityDays).where(lt(activityDays.day, ago(now, RETENTION.activityDays).slice(0, 10))).run();
+    db.delete(feedback).where(lt(feedback.resolvedAt, ago(now, FEEDBACK_RETENTION_DAYS))).run();
     db.delete(shareSettingsHistory).where(lt(shareSettingsHistory.createdAt, ago(now, RETENTION.settingsHistoryDays))).run();
     db.delete(authFlows).where(lt(authFlows.expiresAt, n)).run();
     db.delete(oauthCodes).where(lt(oauthCodes.expiresAt, n)).run();

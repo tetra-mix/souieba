@@ -37,6 +37,10 @@ export type Me = {
   discoverable: boolean;
   /** フレンド申請を受ける相手 */
   friendRequests: "everyone" | "groups" | "nobody";
+  /** 「改善に協力する」と、残っている改善のための記録の数 */
+  improvement: { optIn: boolean; records: number; retentionDays: number };
+  /** 管理画面（/admin）を使えるか */
+  isAdmin: boolean;
   passkeys: { id: string; name: string; createdAt: string; lastUsedAt: string | null; backedUp: boolean }[];
   agentConnections: { connectionId: string; clientName: string; scopes: string[]; createdAt: string; lastUsedAt: string | null }[];
   recentLogin: boolean;

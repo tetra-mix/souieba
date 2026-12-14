@@ -13,6 +13,7 @@ import { b64url, newId, newSecret, sha256, sha256Bytes, timingSafeEqual } from "
 import { DAY_MS, HOUR_MS, MINUTE_MS, isoAfter } from "../lib/time.ts";
 import { isPublicHostname } from "../net.ts";
 import { activeAccount, personOfAccount } from "../services/account.ts";
+import { recordActivity } from "../services/activity.ts";
 import { audit } from "../services/audit.ts";
 import type { Ctx, Principal } from "../services/context.ts";
 import { checkName } from "../services/safety.ts";
@@ -480,9 +481,11 @@ export async function authenticateBearer(ctx: Ctx, header: string | undefined): 
   if (!conn || conn.revokedAt) return null;
   const person = activeAccount(ctx, conn.accountId) ? personOfAccount(ctx, conn.accountId) : undefined;
   if (!person) return null;
-  // 最終利用の記録は1分に1回まで（書き込みを減らす）
-  if (!conn.lastUsedAt || conn.lastUsedAt < new Date(ctx.now.getTime() - MINUTE_MS).toISOString()) {
-    ctx.db.update(agentConnections).set({ lastUsedAt: ctx.now.toISOString() }).where(eq(agentConnections.id, conn.id)).run();
+  // 最終利用と使った日の記録は1分に1回まで（書き込みを減らす）。日付が変わったら1分以内でも記録する
+  const now = ctx.now.toISOString();
+  if (!conn.lastUsedAt || conn.lastUsedAt < new Date(ctx.now.getTime() - MINUTE_MS).toISOString() || conn.lastUsedAt.slice(0, 10) !== now.slice(0, 10)) {
+    ctx.db.update(agentConnections).set({ lastUsedAt: now }).where(eq(agentConnections.id, conn.id)).run();
+    recordActivity(ctx, conn.accountId);
   }
   // トークンの scope と、接続に今許可されている scope の両方にあるものだけ
   const allowed = new Set(conn.scope.split(" "));

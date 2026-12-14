@@ -4,3 +4,5 @@
 SOUIEBA_PUBLIC_URL=http://localhost:8787
 SOUIEBA_SECRET_KEY=（openssl rand -base64 32 の出力）
 SOUIEBA_REGISTRATION=open
+# 管理画面を使うアカウントの ID（acc_ で始まる。複数ならカンマ区切り）。自分の ID は accounts・persons の表から handle で引く
+SOUIEBA_ADMIN_ACCOUNT_IDS=

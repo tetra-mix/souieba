@@ -4,7 +4,7 @@ import { navigate } from "../lib/router.ts";
 import { Link } from "./kit.tsx";
 import mark from "./mark.svg";
 
-export function Layout({ children, signedIn, wide }: { children: ReactNode; signedIn: boolean; wide?: boolean }) {
+export function Layout({ children, signedIn, isAdmin, wide }: { children: ReactNode; signedIn: boolean; isAdmin?: boolean; wide?: boolean }) {
   return (
     <div className="flex min-h-dvh flex-col">
       <a href="#main" className="sr-only rounded-md bg-surface px-3 py-2 font-semibold focus:not-sr-only focus:absolute focus:top-2 focus:left-2">
@@ -32,6 +32,11 @@ export function Layout({ children, signedIn, wide }: { children: ReactNode; sign
                 <li>
                   <Link href="/account">アカウント</Link>
                 </li>
+                {isAdmin && (
+                  <li>
+                    <Link href="/admin">管理</Link>
+                  </li>
+                )}
                 <li>
                   <button
                     type="button"

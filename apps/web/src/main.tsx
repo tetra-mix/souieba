@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { type Me, api, getMe, rememberNext } from "./lib/api.ts";
 import { navigate, usePath } from "./lib/router.ts";
 import { Account } from "./pages/Account.tsx";
+import { Admin } from "./pages/Admin.tsx";
 import { Authorize } from "./pages/Authorize.tsx";
 import { Home } from "./pages/Home.tsx";
 import { Invite } from "./pages/Invite.tsx";
@@ -24,8 +25,9 @@ const TITLES: Record<string, string> = {
   "/oauth/authorize": "AI ホストの接続",
   "/account": "アカウント",
   "/settings": "共有の設定",
+  "/admin": "管理画面",
 };
-const NEEDS_LOGIN = new Set(["/account", "/settings"]);
+const NEEDS_LOGIN = new Set(["/account", "/settings", "/admin"]);
 
 function App() {
   const path = usePath();
@@ -99,6 +101,9 @@ function App() {
     case "/settings":
       page = me ? <SettingsApp transport={webTransport} /> : <Loading />;
       break;
+    case "/admin":
+      page = me?.isAdmin ? <Admin /> : <PageTitle>ページが見つかりません</PageTitle>;
+      break;
     default:
       page = (
         <>
@@ -108,7 +113,7 @@ function App() {
       );
   }
   return (
-    <Layout signedIn={signedIn} wide={path === "/settings"}>
+    <Layout signedIn={signedIn} isAdmin={me?.isAdmin ?? false} wide={path === "/settings" || path === "/admin"}>
       {page}
     </Layout>
   );
