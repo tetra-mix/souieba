@@ -30,7 +30,9 @@ export type WorkerEnv = {
  */
 const INSTANCE_NAME = "v3";
 
-const SETTINGS_HTML_PATH = "/mcp-app/settings.html";
+// 拡張子なしで取る。Static Assets の既定（html_handling = auto-trailing-slash）は .html 付きを 307 で
+// 拡張子なしへ転送し、ASSETS.fetch はその転送を追わないため、.html 付きだと設定画面を読めない
+const SETTINGS_HTML_PATH = "/mcp-app/settings";
 
 function workerConfig(env: WorkerEnv): Config {
   const vars: Record<string, string> = {};
