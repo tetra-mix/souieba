@@ -11,7 +11,7 @@ type Connection = Snapshot["connections"][number];
 export function FriendsPanel() {
   const { t, snap, refresh } = useSettings();
   const { busy, error, run } = useAction();
-  const respond = (personId: string, response: string) => run(() => t.call("souieba_app_connection", { personId, response }));
+  const respond = (personId: string, response: string) => run(() => t.call("souieba_friend_respond", { personId, response }));
   const friends = snap.connections.filter((c) => c.status === "accepted");
   const incoming = snap.connections.filter((c) => c.status === "pending" && c.direction === "incoming");
   const outgoing = snap.connections.filter((c) => c.status === "pending" && c.direction === "outgoing");
@@ -24,7 +24,7 @@ export function FriendsPanel() {
       description="相手からの申請と近況が届かなくなり、あなたの近況も届きません。相手には知らされません。"
       confirmLabel="ブロックする"
       triggerVariant="ghost"
-      onConfirm={() => t.call("souieba_app_connection", { personId: c.personId, response: "block" }).then(refresh)}
+      onConfirm={() => t.call("souieba_friend_respond", { personId: c.personId, response: "block" }).then(refresh)}
     />
   );
 
@@ -57,7 +57,7 @@ export function FriendsPanel() {
               title={`${c.displayName} さんとのフレンドを解除しますか`}
               description="お互いに近況が届かなくなります。もう一度フレンドになるには、申請が必要です。"
               confirmLabel="解除する"
-              onConfirm={() => t.call("souieba_app_connection", { personId: c.personId, response: "remove" }).then(refresh)}
+              onConfirm={() => t.call("souieba_friend_respond", { personId: c.personId, response: "remove" }).then(refresh)}
             />
             {blockButton(c)}
           </>
@@ -147,7 +147,7 @@ function AddFriendCard() {
             const name = `${person.displayName}（@${person.handle ?? normalized}）`;
             if (person.friendStatus === "accepted") return { tone: "ok" as const, text: `${name} さんとは、すでにフレンドです。` };
             if (person.friendStatus === "blocked") return { tone: "warn" as const, text: `${name} さんはブロック中です。先にブロックを解除してください。` };
-            const r = await t.call<{ status: "pending" | "accepted" }>("souieba_app_connection", { personId: person.personId, response: "request" });
+            const r = await t.call<{ status: "pending" | "accepted" }>("souieba_friend_request", { personId: person.personId });
             return r.status === "accepted"
               ? { tone: "ok" as const, text: `${name} さんとフレンドになりました。` }
               : { tone: "ok" as const, text: `${name} さんにフレンド申請を送りました。` };
