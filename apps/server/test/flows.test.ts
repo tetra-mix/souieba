@@ -182,8 +182,16 @@ describe("OAuth と Remote MCP", () => {
     const list = await host.rpc("tools/list");
     const names = list.body.result.tools.map((t: any) => t.name);
     expect(names).toContain("souieba_context_get");
-    // MCP Apps 非対応のホストには、設定画面専用のツールを見せない
-    expect(names.some((n: string) => n.startsWith("souieba_app_"))).toBe(false);
+    // 設定画面専用のツールは、MCP Apps を宣言しないホスト（ChatGPT など）の画面からも呼べるよう一覧に出す。
+    // どれも読むだけで、モデルからは隠す（_meta.ui.visibility と openai/visibility）
+    const appOnly = list.body.result.tools.filter((t: any) => t.name.startsWith("souieba_app_"));
+    expect(appOnly.length).toBeGreaterThan(0);
+    for (const t of appOnly) {
+      expect(t._meta.ui.visibility).toEqual(["app"]);
+      expect(t._meta["openai/visibility"]).toBe("private");
+      expect(t.annotations.readOnlyHint).toBe(true);
+    }
+    expect((await host.tool("souieba_app_snapshot")).ok).toBe(true);
     const get = await host.tool("souieba_context_get");
     expect(get.ok).toBe(true);
     expect(get.data.context).toBeNull();
@@ -303,7 +311,7 @@ describe("OAuth と Remote MCP", () => {
     const tools = await host.rpc("tools/list", { _meta: meta() });
     expect(tools.body.result.resultType).toBe("complete");
     const names = tools.body.result.tools.map((t: any) => t.name);
-    expect(names.some((n: string) => n.startsWith("souieba_app_"))).toBe(false);
+    expect(names).toContain("souieba_app_snapshot");
     // MCP Apps に対応すると _meta で言えば、設定画面専用のツールも出る
     const withUi = await host.rpc("tools/list", { _meta: meta({ extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } }) });
     expect(withUi.body.result.tools.some((t: any) => t.name.startsWith("souieba_app_"))).toBe(true);
@@ -337,8 +345,14 @@ describe("OAuth と Remote MCP", () => {
     // 画面を出すのは settings_open だけ。近況の取得などの結果で設定画面が開かないように
     const withUi = list.body.result.tools.filter((t: any) => t._meta.ui.resourceUri).map((t: any) => t.name);
     expect(withUi).toEqual(["souieba_settings_open"]);
+    // ChatGPT の互換のキー
+    const open = list.body.result.tools.find((t: any) => t.name === "souieba_settings_open");
+    expect(open._meta["openai/outputTemplate"]).toBe("ui://souieba/settings.html");
+    expect(app._meta["openai/widgetAccessible"]).toBe(true);
+    expect(list.body.result.tools.filter((t: any) => t._meta["openai/outputTemplate"]).map((t: any) => t.name)).toEqual(["souieba_settings_open"]);
     const res = await host.rpc("resources/read", { uri: "ui://souieba/settings.html" });
     expect(res.body.result.contents[0].mimeType).toBe("text/html;profile=mcp-app");
+    expect(res.body.result.contents[0]._meta["openai/widgetCSP"]).toEqual({ connect_domains: [], resource_domains: [] });
   });
 
   it("scope が足りないツールは 403 insufficient_scope", async () => {

@@ -125,6 +125,12 @@ jobs:
       # check のあとに変わったのは版の5か所だけ。揃っているかだけ確かめ直す
       - run: node scripts/check-version.mjs
       - run: pnpm build:web
+      # ChatGPT は大きな画面を開けないことがある（約 300KB で開けなかった）。設定画面の HTML が 250KB を超えたら止める
+      - name: 設定画面の大きさ
+        run: |
+          size=$(wc -c < apps/web/dist/mcp-app/settings.html)
+          echo "settings.html: $size bytes"
+          if [ "$size" -gt 250000 ]; then echo "::error::設定画面の HTML が $size バイトあります（上限 250000）"; exit 1; fi
       - name: Cloudflare Workers にデプロイ
         run: pnpm --filter @souieba/server deploy:worker
         env:

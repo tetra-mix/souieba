@@ -721,8 +721,13 @@ export function portableSchema(node: unknown): unknown {
   return out;
 }
 
-export function toolList(includeAppOnly: boolean) {
-  return TOOLS.filter((t) => includeAppOnly || t.visibility.includes("model")).map((t) => ({
+/**
+ * ツールの一覧。画面専用（visibility が app だけ）のツールも常に出す。ChatGPT は MCP Apps への対応を能力として宣言しないが、
+ * 画面は表示し、画面からの呼び出しは一覧にあるツールにしか中継しないため。画面専用のツールはどれも読むだけで、
+ * _meta.ui.visibility（と ChatGPT の openai/visibility）でモデルからは隠す
+ */
+export function toolList() {
+  return TOOLS.map((t) => ({
     name: t.name,
     title: t.title,
     description: t.description,
@@ -732,6 +737,10 @@ export function toolList(includeAppOnly: boolean) {
       // 画面（resourceUri）は、画面を開くツール（ui）だけに付ける。付けたツールの結果はホストが画面で表示するため、
       // 画面から呼べるだけのツール（visibility の app）にまで付けると、近況の取得などのたびに設定画面が開いてしまう
       ui: { ...(t.ui ? { resourceUri: SETTINGS_RESOURCE_URI } : {}), visibility: t.visibility },
+      // ChatGPT の互換のキー（MCP Apps の _meta.ui と同じ意味）
+      ...(t.ui ? { "openai/outputTemplate": SETTINGS_RESOURCE_URI } : {}),
+      ...(t.visibility.includes("app") ? { "openai/widgetAccessible": true } : {}),
+      ...(!t.visibility.includes("model") ? { "openai/visibility": "private" } : {}),
       "souieba/scope": t.scope,
     },
   }));
