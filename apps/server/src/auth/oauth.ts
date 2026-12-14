@@ -26,8 +26,7 @@ export const SCOPES = {
   "context:write": { label: "近況を送る・撤回する", write: true },
   "project:bind": { label: "会話をプロジェクトに紐づける", write: true },
   "profile:write": { label: "表示名・ユーザー名・見つかり方を変える", write: true },
-  "connections:write": { label: "フレンド申請・承認・ブロック、グループとチャンネルの操作、招待", write: true },
-  "context:share": { label: "共有範囲を広げる", write: true },
+  "connections:write": { label: "フレンド申請・承認・ブロック、グループの操作、招待", write: true },
   "policy:write": { label: "共有設定・プロジェクトを変える（すぐ適用されます）", write: true },
   "events:manage": { label: "新着の通知（Webhook）を購読する", write: true },
 } as const;
@@ -110,7 +109,25 @@ function redirectUriMatches(registered: string[], requested: string): boolean {
   });
 }
 
-/** リダイレクト先。https、または手元のアプリ用のループバック（http://127.0.0.1 など） */
+/**
+ * アプリ独自のスキームは許可リストで受ける。RFC 8252 7.1 の逆ドメイン（com.example.app: のように . を含む）か、
+ * 実在する AI ホストのスキームだけ。OS のプロトコルハンドラ（ms-msdt:・search-ms: など）を起動させないため
+ */
+const KNOWN_APP_SCHEMES = new Set(["cursor:", "vscode:", "vscode-insiders:", "windsurf:"]);
+const isAppScheme = (protocol: string) =>
+  KNOWN_APP_SCHEMES.has(protocol) || (/^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+:$/.test(protocol) && !protocol.startsWith("ms-"));
+
+/** 同意画面に出す戻り先。https・ループバックはホスト、アプリ独自のスキームはスキームとホスト・パスまで出す（ホストだけでは偽れる） */
+export function redirectTarget(raw: string): { redirectHost: string; redirectApp: boolean } {
+  const u = new URL(raw);
+  if (u.protocol === "https:" || u.protocol === "http:") return { redirectHost: u.host, redirectApp: false };
+  return { redirectHost: `${u.protocol}${u.host ? `//${u.host}` : ""}${u.pathname}`, redirectApp: true };
+}
+
+/**
+ * リダイレクト先。https、手元のアプリ用のループバック（http://127.0.0.1 など）、
+ * またはデスクトップ・モバイルのアプリ独自のスキーム（cursor://… や com.example.app:/callback。RFC 8252 7.1）
+ */
 function validRedirectUri(raw: string): boolean {
   let u: URL;
   try {
@@ -121,7 +138,7 @@ function validRedirectUri(raw: string): boolean {
   if (u.hash || u.username || u.password) return false;
   if (u.protocol === "https:") return true;
   if (u.protocol === "http:") return LOOPBACK_HOSTS.includes(u.hostname);
-  return false;
+  return isAppScheme(u.protocol);
 }
 
 const RegistrationSchema = z.object({
@@ -144,12 +161,11 @@ export function registerClient(ctx: Ctx, body: unknown) {
   const parsed = RegistrationSchema.safeParse(body);
   if (!parsed.success) throw new OAuthError("invalid_client_metadata", "クライアントの情報が不正です");
   const m = parsed.data;
-  if (m.token_endpoint_auth_method && m.token_endpoint_auth_method !== "none") {
-    throw new OAuthError("invalid_client_metadata", "token_endpoint_auth_method は none だけに対応しています");
-  }
-  if (m.grant_types?.some((g) => g !== "authorization_code" && g !== "refresh_token")) throw new OAuthError("invalid_client_metadata", "未対応の grant_type です");
-  if (m.response_types?.some((r) => r !== "code")) throw new OAuthError("invalid_client_metadata", "未対応の response_type です");
-  if (!m.redirect_uris.every(validRedirectUri)) throw new OAuthError("invalid_redirect_uri", "redirect_uri は https か、ループバックの http にしてください");
+  // token_endpoint_auth_method・grant_types・response_types は、対応するものに置き換えて返す（RFC 7591 3.2.1。
+  // client_secret_basic などを求めるホストも多いが、返した none に従ってくれる。秘密を送ってきても公開クライアントとして扱う）
+  if (m.grant_types && !m.grant_types.includes("authorization_code")) throw new OAuthError("invalid_client_metadata", "authorization_code が要ります");
+  if (m.response_types && !m.response_types.includes("code")) throw new OAuthError("invalid_client_metadata", "response_type は code だけです");
+  if (!m.redirect_uris.every(validRedirectUri)) throw new OAuthError("invalid_redirect_uri", "redirect_uri は https・ループバックの http・アプリ独自のスキームのどれかにしてください");
   const id = newId("cli");
   const name = clientName(m.client_name, "名前のない AI ホスト");
   const now = ctx.now;
@@ -282,7 +298,8 @@ function parseScopes(raw: string | undefined): Scope[] {
   if (!raw?.trim()) return [...ALL_SCOPES];
   const requested = raw.split(/\s+/).filter(Boolean);
   const known = requested.filter((s): s is Scope => s in SCOPES);
-  if (known.length === 0) return [...READ_SCOPES];
+  // openid・offline_access など知らないものだけなら、省略と同じに扱う
+  if (known.length === 0) return [...ALL_SCOPES];
   return ALL_SCOPES.filter((s) => known.includes(s));
 }
 
@@ -419,10 +436,10 @@ export async function tokenRequest(ctx: Ctx, form: Record<string, string>, fetch
     // scope は狭めることだけできる
     let scope = row.scope;
     if (form.scope) {
-      const asked = form.scope.split(/\s+/).filter(Boolean);
+      // 最初の要求と同じ scope を送り直すホストが多いので、許可済みでないもの（画面で外したもの・知らないもの）は黙って除く
       const granted = row.scope.split(" ");
-      if (asked.some((s) => !granted.includes(s))) throw new OAuthError("invalid_scope", "許可されていない scope です");
-      scope = asked.join(" ");
+      const asked = form.scope.split(/\s+/).filter((s) => granted.includes(s));
+      if (asked.length > 0) scope = asked.join(" ");
     }
     if (form.resource && normalizeResource(ctx, form.resource) !== row.resource) throw new OAuthError("invalid_target", "resource が一致しません");
     return issueTokens(ctx, row.connectionId, row.familyId, scope, row.resource);
@@ -469,7 +486,7 @@ export async function revokeToken(ctx: Ctx, form: Record<string, string>) {
 
 /** Remote MCP のアクセストークンを確かめ、本人を返す。だめなら null */
 export async function authenticateBearer(ctx: Ctx, header: string | undefined): Promise<Principal | null> {
-  const m = /^Bearer\s+(sat_[A-Za-z0-9_-]{30,})$/.exec(header ?? "");
+  const m = /^Bearer\s+(sat_[A-Za-z0-9_-]{30,})\s*$/i.exec(header ?? "");
   if (!m) return null;
   const row = ctx.db
     .select()
@@ -500,6 +517,3 @@ export function wwwAuthenticate(ctx: Ctx, extra?: { error: string; scope?: strin
   return `Bearer ${parts.join(", ")}`;
 }
 
-export function oauthErrorBody(e: OAuthError) {
-  return { error: e.error, error_description: e.description };
-}

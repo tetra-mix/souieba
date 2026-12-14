@@ -4,7 +4,7 @@
  * ロールは owner（作った人。1人）・admin（招待・メンバー・方針の管理）・member。名簿は同じグループの参加者だけが見られる。
  */
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import { groupMembers, groups } from "../db/schema.ts";
+import { groupMembers, groups, invites } from "../db/schema.ts";
 import { newId } from "../lib/crypto.ts";
 import { badRequest, forbidden, notFound } from "../errors.ts";
 import { audit } from "./audit.ts";
@@ -62,16 +62,6 @@ export function myGroupIds(ctx: Ctx, personId: string): string[] {
     .where(and(eq(groupMembers.personId, personId), eq(groupMembers.state, "active"), isNull(groups.deletedAt)))
     .all();
   return rows.map((r) => r.groupId);
-}
-
-export function activeMemberIds(ctx: Ctx, groupId: string): string[] {
-  if (!activeGroup(ctx, groupId)) return [];
-  return ctx.db
-    .select({ personId: groupMembers.personId })
-    .from(groupMembers)
-    .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.state, "active")))
-    .all()
-    .map((r) => r.personId);
 }
 
 /** グループ宛ての近況を受け取るメンバー（ミュートしていない人） */
@@ -147,8 +137,12 @@ export function setGroupPolicy(ctx: Ctx, me: string, groupId: string, denied: Cl
   audit(ctx, { actorId: me, action: "group.policy", target: groupId });
 }
 
-/** グループに参加する（招待の受け入れから呼ぶ）。抜けた人も招待で戻れる（ミュートは外れる） */
-export function joinGroup(ctx: Ctx, personId: string, groupId: string) {
+/**
+ * グループに参加する（招待の受け入れから呼ぶ）。抜けた人も招待で戻れる（ミュートは外れる）。
+ * 外された人は、広く配られるリンクでは戻れない。オーナー・管理者が外したあとにその人を名指しで招待したとき
+ * （invitedAt が外された時刻以降）だけ戻れる。外す前の名指しの招待は removeMember で取り消す
+ */
+export function joinGroup(ctx: Ctx, personId: string, groupId: string, opts: { invitedAt?: string } = {}) {
   const g = activeGroup(ctx, groupId);
   if (!g) throw notFound("グループ");
   const now = ctx.now.toISOString();
@@ -157,7 +151,7 @@ export function joinGroup(ctx: Ctx, personId: string, groupId: string) {
     .from(groupMembers)
     .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.personId, personId)))
     .get();
-  if (existing?.state === "removed") throw forbidden("このグループには参加できません");
+  if (existing?.state === "removed" && !(opts.invitedAt && opts.invitedAt >= existing.updatedAt)) throw forbidden("このグループには参加できません");
   if (existing?.state !== "active" && myGroupIds(ctx, personId).length >= MAX_GROUPS_PER_PERSON) {
     throw badRequest("limit_reached", "参加できるグループの数の上限です");
   }
@@ -202,6 +196,12 @@ export function removeMember(ctx: Ctx, me: string, groupId: string, personId: st
       .update(groupMembers)
       .set({ state: "removed", updatedAt: now })
       .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.personId, personId)))
+      .run();
+    // 外す前に届いていた名指しの招待で戻れないよう、取り消す
+    ctx.db
+      .update(invites)
+      .set({ revokedAt: now })
+      .where(and(eq(invites.groupId, groupId), eq(invites.inviteeId, personId), isNull(invites.revokedAt)))
       .run();
   });
   audit(ctx, { actorId: me, action: "group.remove_member", target: groupId });

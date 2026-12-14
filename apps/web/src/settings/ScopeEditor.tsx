@@ -88,7 +88,7 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
       className="flex flex-col gap-5"
       onSubmit={(e) => {
         e.preventDefault();
-        void run(() => t.call<SaveResult>("souieba_app_save_settings", { scope, rules, baseRevision: view.revision })).then((r) => {
+        void run(() => t.call<SaveResult>("souieba_policy_set", { scope, rules, baseRevision: view.revision })).then((r) => {
           if (r) setSaved(r.summary);
         });
       }}

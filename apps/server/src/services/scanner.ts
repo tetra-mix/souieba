@@ -1,11 +1,13 @@
 /**
- * 投稿に秘密情報や個人情報が含まれていないかを調べる。
- * 本文は E2EE でサーバからは見えないので、クライアント（メモと投稿の送信前）で使う。
+ * 近況・名前に秘密情報や個人情報が含まれていないかを調べる（サーバが受け取る時点で、safety.ts から使う）。
  */
 export type Finding = { rule: string; match: string };
 
 const RULES: { rule: string; pattern: RegExp }[] = [
-  { rule: "souieba_token", pattern: /sou_[uam]_[A-Za-z0-9_-]{16,}/g },
+  // Souieba 自身の秘密（lib/crypto.ts の newSecret）: アクセストークン・リフレッシュトークン・セッション・招待コード・認可コード・手続き。
+  // 長さは newSecret で決まる（32バイトは43文字、招待コードの24バイトは32文字）。code_generation_pipeline のような
+  // snake_case の識別子にかからないよう、長さを固定し、大文字が1つ以上あることを求める
+  { rule: "souieba_token", pattern: /(?<![A-Za-z0-9_-])(?:(?:sat|srt|ses|code|flw)_(?=[A-Za-z0-9_-]{0,42}[A-Z])[A-Za-z0-9_-]{43}|inv_(?=[A-Za-z0-9_-]{0,31}[A-Z])[A-Za-z0-9_-]{32})(?![A-Za-z0-9_-])/g },
   { rule: "anthropic_key", pattern: /sk-ant-[A-Za-z0-9_-]{16,}/g },
   { rule: "openai_key", pattern: /sk-(?:proj-)?[A-Za-z0-9]{20,}/g },
   { rule: "github_token", pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b/g },

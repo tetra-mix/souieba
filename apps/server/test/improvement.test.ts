@@ -16,14 +16,14 @@ const key = () => `imp_${String(++seq).padStart(8, "0")}`;
 /** A と B がフレンドになり、A の会話を B への自動共有にする */
 async function setup(h: H) {
   const a = await h.signup("あおい");
-  const inv = await a.api("POST", "/api/app/call", { name: "souieba_app_invite", arguments: { action: "create", kind: "connection" } });
+  const inv = await a.api("POST", "/api/app/call", { name: "souieba_friend_request", arguments: { invite: true } });
   const b = await h.signup("ぶんた", new URL(inv.body.data.url).hash.slice(1));
   await b.api("POST", "/api/invites/accept", { code: new URL(inv.body.data.url).hash.slice(1) });
   const hostA = await h.connectHost(a);
   const bind = await hostA.tool("souieba_project_bind", { projectName: "個人開発", createIfMissing: true });
   const { projectId, bindingId } = bind.data;
   const rules = { enabled: true, targets: { groups: [], persons: [b.personId] }, excludes: [], classifications: ["progress"], allowSensitive: false };
-  await a.api("POST", "/api/app/call", { name: "souieba_app_save_settings", arguments: { scope: { type: "project", id: projectId }, rules, baseRevision: 0 } });
+  await a.api("POST", "/api/app/call", { name: "souieba_policy_set", arguments: { scope: { type: "project", id: projectId }, rules, baseRevision: 0 } });
   const send = (text: string, classification = "progress") => hostA.tool("souieba_context_create", { bindingId, text, classification, idempotencyKey: key() });
   return { a, b, hostA, bindingId, send };
 }

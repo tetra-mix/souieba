@@ -12,7 +12,7 @@ import { Button, Card, CheckboxField, ErrorNotice, Loading, Notice, PageTitle } 
 
 type Check =
   | { redirect: string }
-  | { client: { id: string; name: string }; redirectHost: string; scopes: { scope: string; label: string; write: boolean }[] };
+  | { client: { id: string; name: string }; redirectHost: string; redirectApp?: boolean; scopes: { scope: string; label: string; write: boolean }[] };
 
 const PARAM_NAMES = ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "resource"] as const;
 
@@ -154,7 +154,10 @@ export function Authorize({ me }: { me: Me | null }) {
               </span>
             </dd>
             <dt className="text-muted">戻り先</dt>
-            <dd className="m-0 font-mono text-sm break-all">{check.redirectHost}</dd>
+            <dd className="m-0">
+              <span className="block font-mono text-sm break-all">{check.redirectHost}</span>
+              {check.redirectApp && <span className="block text-sm text-muted">この端末に入っているアプリに戻ります。使っている AI ホストのアプリか確かめてください</span>}
+            </dd>
           </dl>
           {read.length > 0 && (
             <section aria-labelledby="read-scopes" className="flex flex-col gap-1">
