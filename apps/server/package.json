@@ -11,9 +11,9 @@
     "check:bundle": "wrangler deploy --dry-run --outdir dist"
   },
   "dependencies": {
-    "@simplewebauthn/server": "^14.1.0",
+    "@simplewebauthn/server": "^14.2.1",
     "drizzle-orm": "0.45.4",
-    "hono": "^4.13.23",
+    "hono": "^5.0.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
