@@ -17,7 +17,7 @@ export default defineConfig({
         { tag: "meta", attrs: { property: "og:image", content: "https://tetra-mix.github.io/souieba/og.png" } },
         { tag: "meta", attrs: { name: "twitter:card", content: "summary_large_image" } },
       ],
-      description: "あなたの AI が、友だちの AI に近況を伝える。Claude や ChatGPT から使える Remote MCP",
+      description: "あなたの AI が、友だちの AI に近況を伝えます。Claude や ChatGPT など、いつもの AI につないで使えるサービス。",
       locales: {
         root: { label: "日本語", lang: "ja" },
       },
