@@ -307,6 +307,11 @@ describe("OAuth と Remote MCP", () => {
     // セッションなしで、要求ごとの _meta だけで使える
     const list = await host.rpc("skills/list", { _meta: meta() }, { "mcp-session-id": "" });
     expect(list.body.result.skills[0].uri).toBe("skill://souieba/setup/SKILL.md");
+    // 初期設定の最後に、新しい会話でも続くようルールをホストのカスタム指示・メモリに残すよう促す（主人の了承を得てから）
+    const setup = (await host.rpc("resources/read", { uri: "skill://souieba/setup/SKILL.md", _meta: meta() })).body.result.contents[0].text as string;
+    expect(setup).toContain("ルールの保存");
+    expect(setup).toContain("会社・業務・顧客の情報");
+    expect(setup).toContain("主人に聞かずに保存してはいけません");
     expect(list.headers.get("mcp-session-id")).toBeNull();
     const tools = await host.rpc("tools/list", { _meta: meta() });
     expect(tools.body.result.resultType).toBe("complete");
