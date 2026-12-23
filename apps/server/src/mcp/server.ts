@@ -21,6 +21,10 @@ export const STATELESS_PROTOCOL_VERSIONS = ["2026-07-28"];
 const ALL_PROTOCOL_VERSIONS = [...STATELESS_PROTOCOL_VERSIONS, ...SUPPORTED_PROTOCOL_VERSIONS];
 const META_VERSION = "io.modelcontextprotocol/protocolVersion";
 const META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
+/** 2026-07-28 で結果にキャッシュの目安（ttlMs・cacheScope）が必須のメソッド（server/discover は個別に付ける） */
+const CACHEABLE_METHODS = new Set(["tools/list", "prompts/list", "resources/list", "resources/templates/list", "resources/read"]);
+/** どれも利用者ごとに変わらない（ツールの一覧・設定画面の HTML・Skill）。画面の更新が届くよう短めにする */
+const DEFAULT_CACHE_HINTS = { ttlMs: 5 * 60 * 1000, cacheScope: "public" as const };
 const META_SERVER_INFO = "io.modelcontextprotocol/serverInfo";
 const UI_EXTENSION = "io.modelcontextprotocol/ui";
 /** MCP Events（SEP-3415）。仕様では extensions の中で名乗る */
@@ -214,7 +218,13 @@ async function handleMcpMessageInner(
     // 新しい作法では、結果に resultType を付け、サーバを名乗る
     const body = out.body as { result?: Record<string, unknown> };
     if (body.result && typeof body.result === "object") {
-      body.result = { resultType: "complete", ...body.result, _meta: { ...(body.result._meta as object | undefined), [META_SERVER_INFO]: serverInfo } };
+      body.result = {
+        resultType: "complete",
+        // 一覧と resources/read は ttlMs・cacheScope が必須。欠けると ChatGPT は結果を捨てる（設定画面が開かなかった）
+        ...(CACHEABLE_METHODS.has(msg.method) ? DEFAULT_CACHE_HINTS : {}),
+        ...body.result,
+        _meta: { ...(body.result._meta as object | undefined), [META_SERVER_INFO]: serverInfo },
+      };
     }
     return out;
   }
