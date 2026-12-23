@@ -23,6 +23,8 @@
 | 通知 | events_capabilities |
 | 使い方 | guide（Skill と同じ手順を読む） |
 
+- **送るときに受け取る（inbox）**：`souieba_context_create` と `souieba_project_bind` の結果に、未伝達の友人の近況を1件添える（接続に `context:read` があるときだけ）。取り出し方は `souieba_context_get` と同じで、予約して返し、伝えたら `souieba_context_ack`。伝えずに流せば予約が切れて、また届く。ChatGPT のように Skills も Events も使えず、モデルが自分から `context_get` を呼ばないホストでも、送る・紐づけるたびに受け取れるようにするため。
+
 （ツール名はすべて `souieba_` で始まる）
 
 - 入力は zod の strict なスキーマで検証し、JSON Schema にして `tools/list` で返す。OpenAI・Gemini 系のホストが受け付けるよう、`$schema` を外し、`oneOf` は `anyOf`、`const` は1つだけの `enum` にし、`Number.MAX_SAFE_INTEGER` のような上限は外す（`portableSchema`）。

@@ -22,7 +22,7 @@ import {
   writeSettings,
 } from "./policy.ts";
 import { CLASSIFICATION_LABELS, type ShareRules, ShareRulesSchema, normalizeRules } from "./policy-types.ts";
-import { listBindings, listProjects } from "./projects.ts";
+import { defaultProject, listBindings, listProjects } from "./projects.ts";
 
 /** projectRevision: 会話の設定を消して Project の設定に戻すとき、差分を計算した時点の Project の revision */
 type SettingsPayload = { scope: Scope; rules: ShareRules | null; baseRevision: number; projectRevision?: number };
@@ -55,9 +55,14 @@ export function describeScope(ctx: Ctx, me: string, scope: Scope) {
 /** 設定画面の全体（Project・スレッド・友だち・グループ） */
 export function settingsSnapshot(ctx: Ctx, me: string) {
   const projects = listProjects(ctx, me).map((p) => ({ ...p, settings: describeScope(ctx, me, { type: "project", id: p.projectId }) }));
-  const threads = listBindings(ctx, me).map((b) => ({ ...b, settings: describeScope(ctx, me, { type: "thread", id: b.bindingId }) }));
+  // プロジェクトごとの紐づけ（新しい会話から送るためのもの）は、会話として出さない
+  const threads = listBindings(ctx, me)
+    .filter((b) => !b.perProject)
+    .map(({ perProject: _, ...b }) => ({ ...b, settings: describeScope(ctx, me, { type: "thread", id: b.bindingId }) }));
   return {
     projects,
+    /** 送り先を指定しない近況の届け先 */
+    defaultProjectId: defaultProject(ctx, me)?.projectId ?? null,
     threads,
     connections: listConnections(ctx, me),
     groups: listMyGroups(ctx, me),

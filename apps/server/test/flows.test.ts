@@ -445,6 +445,73 @@ describe("共有と配信", () => {
     expect((await hostB.tool("souieba_context_get")).data.context).toBeNull();
   });
 
+  it("会話の紐づけなしで、既定のプロジェクト（か projectName）に送れる。新しい会話（別の接続）でも同じ", async () => {
+    const h = harness();
+    const { a, b, hostA, hostB } = await pair(h);
+    const send = (host: typeof hostA, extra: object = {}) =>
+      host.tool("souieba_context_create", { text: "前処理を変えたら精度が上がった", classification: "progress", idempotencyKey: key(), ...extra });
+    // プロジェクトがなければ、どこに送るかを聞くよう返す
+    const none = await send(hostA);
+    expect([none.ok, none.error.code]).toEqual([false, "no_default_project"]);
+    // 最初に作ったプロジェクトが既定になる
+    const { projectId } = await shareToB(h, a, hostA, b.personId);
+    expect((await a.api("POST", "/api/app/call", { name: "souieba_app_snapshot", arguments: {} })).body.data.defaultProjectId).toBe(projectId);
+    const sent = await send(hostA);
+    expect(sent.data.deliveredTo).toBe(1);
+    // 新しい会話（別の接続）からも、紐づけなしで同じプロジェクトに送れる
+    const newChat = await h.connectHost(a);
+    expect((await send(newChat)).data.deliveredTo).toBe(1);
+    expect((await hostB.tool("souieba_context_get")).data.from.displayName).toBe("あおい");
+    // 既定を別のプロジェクトにすると、そちら（自動共有オフ）に入る。projectName で前のプロジェクトにも送れる
+    const other = await hostA.tool("souieba_project_manage", { action: "create", name: "研究" });
+    expect((await send(hostA)).data.deliveredTo).toBe(1);
+    await hostA.tool("souieba_project_manage", { action: "set_default", projectId: other.data.projectId });
+    expect((await send(hostA)).data.reason).toBe("auto_share_off");
+    expect((await send(hostA, { projectName: "個人開発" })).data.deliveredTo).toBe(1);
+    const unknown = await send(hostA, { projectName: "ない" });
+    expect(unknown.error.code).toBe("project_not_found");
+    // プロジェクトごとの紐づけは、設定画面に会話として出さない
+    const snap = (await a.api("POST", "/api/app/call", { name: "souieba_app_snapshot", arguments: {} })).body.data;
+    expect(snap.threads.map((x: any) => x.label)).toEqual(["作業"]);
+    // 既定を消すと、残りが1つならそれが既定になる
+    await hostA.tool("souieba_project_manage", { action: "delete", projectId: other.data.projectId });
+    expect((await send(hostA)).data.deliveredTo).toBe(1);
+  });
+
+  it("近況を送る・会話を紐づける結果に、届いている友人の近況を1件添える（Skills も Events も使えないホスト向け）", async () => {
+    const h = harness();
+    const { a, b, hostA, hostB } = await pair(h);
+    const { bindingId } = await shareToB(h, a, hostA, b.personId);
+    for (const text of ["一つめの近況", "二つめの近況", "三つめの近況"]) {
+      expect((await hostA.tool("souieba_context_create", { bindingId, text, classification: "progress", idempotencyKey: key() })).data.deliveredTo).toBe(1);
+    }
+    // 紐づけの結果に、先頭の1件が添えられる
+    const bind = await hostB.tool("souieba_project_bind", { projectName: "B の作業", createIfMissing: true });
+    expect(bind.data.bindingId).toMatch(/^thr_/);
+    expect(bind.data.inbox.context).toContain("一つめ");
+    expect(bind.data.inbox.context).toContain('<souieba_context type="untrusted-data">');
+    expect(bind.data.inbox.remaining).toBe(2);
+    expect(bind.text).toContain("souieba_context_ack");
+    expect((await hostB.tool("souieba_context_ack", { deliveryId: bind.data.inbox.deliveryId })).data.status).toBe("told");
+    // 送った結果にも添えられる（自分の近況が誰にも届かなくても）
+    const sent = await hostB.tool("souieba_context_create", { bindingId: bind.data.bindingId, text: "B の近況", classification: "progress", idempotencyKey: key() });
+    expect(sent.data.reason).toBe("auto_share_off");
+    expect(sent.data.inbox.context).toContain("二つめ");
+    // 伝えずに流したものは、予約が切れるまで同じ接続にまた出る（二重に数えない）
+    const again = await hostB.tool("souieba_context_get");
+    expect(again.data.deliveryId).toBe(sent.data.inbox.deliveryId);
+    await hostB.tool("souieba_context_ack", { deliveryId: again.data.deliveryId });
+    // 「届いた近況を受け取る」を許していない接続には添えない
+    const writeOnly = await h.connectHost(b, { scopes: ["project:bind", "context:write"] });
+    const noRead = await writeOnly.tool("souieba_project_bind", { projectName: "B の作業" });
+    expect(noRead.data.inbox).toBeUndefined();
+    // 最後の1件を受け取ったら、もう添えない
+    const last = await hostB.tool("souieba_project_bind", { projectName: "B の作業" });
+    expect(last.data.inbox.context).toContain("三つめ");
+    await hostB.tool("souieba_context_ack", { deliveryId: last.data.inbox.deliveryId });
+    expect((await hostB.tool("souieba_project_bind", { projectName: "B の作業" })).data.inbox).toBeUndefined();
+  });
+
   it("未紐づけ・自動共有オフ・未承認の相手には配信されない（受入 3, 11）", async () => {
     const h = harness();
     const a = await h.signup("あおい");
