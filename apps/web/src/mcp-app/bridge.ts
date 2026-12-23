@@ -66,7 +66,7 @@ export class HostBridge {
 
   async initialize() {
     const r = await this.request<{ hostContext?: { theme?: "light" | "dark" } }>("ui/initialize", {
-      appInfo: { name: "souieba-settings", version: "3.1.2" },
+      appInfo: { name: "souieba-settings", version: "3.1.3" },
       appCapabilities: {},
       protocolVersion: PROTOCOL_VERSION,
     });
