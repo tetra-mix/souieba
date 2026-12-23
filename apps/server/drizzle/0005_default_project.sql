@@ -1,0 +1,1 @@
+ALTER TABLE `persons` ADD `default_project_id` text;

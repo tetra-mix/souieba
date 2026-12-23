@@ -11,7 +11,7 @@ export function ProjectsPanel() {
     <div className="flex flex-col gap-6">
       {snap.projects.length === 0 && (
         <Notice>
-          <p>まだプロジェクトがありません。AI との会話で「この会話を〇〇プロジェクトにして」と頼むか、ここで作ってください。</p>
+          <p>まだプロジェクトがありません。ここで作るか、AI に「Souieba に〇〇プロジェクトを作って」と頼んでください。最初に作ったプロジェクトが、近況の既定の送り先になります。</p>
         </Notice>
       )}
       {snap.projects.map((p) => (
@@ -32,14 +32,17 @@ function ProjectCard({ project }: { project: Snapshot["projects"][number] }) {
   const threads = snap.threads.filter((x) => x.projectId === project.projectId);
   const [renaming, setRenaming] = useState(false);
   const headingId = `prj-${project.projectId}`;
+  const isDefault = snap.defaultProjectId === project.projectId;
   return (
     <Card labelledBy={headingId}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 id={headingId} className="m-0 text-lg font-bold">
+        <h3 id={headingId} className="m-0 flex flex-wrap items-center gap-2 text-lg font-bold">
           {project.name}
+          {isDefault && <span className="rounded-full border border-line px-2 py-0.5 text-xs font-normal">既定の送り先</span>}
         </h3>
         <StatusBadge view={project.settings} />
       </div>
+      {isDefault && <p className="m-0 mt-2 text-sm text-muted">AI が送り先を指定しない近況は、このプロジェクトに入ります。新しい会話でも同じです。</p>}
       <div className="mt-4">
         <ScopeEditor view={project.settings} />
       </div>
@@ -69,6 +72,11 @@ function ProjectCard({ project }: { project: Snapshot["projects"][number] }) {
             <Button variant="secondary" onClick={() => setRenaming(true)}>
               名前を変える
             </Button>
+            {!isDefault && (
+              <Button variant="secondary" onClick={() => t.call("souieba_project_manage", { action: "set_default", projectId: project.projectId }).then(refresh)}>
+                既定の送り先にする
+              </Button>
+            )}
             <ConfirmButton
               label="削除"
               title={`「${project.name}」を削除しますか`}

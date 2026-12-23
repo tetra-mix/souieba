@@ -445,6 +445,39 @@ describe("共有と配信", () => {
     expect((await hostB.tool("souieba_context_get")).data.context).toBeNull();
   });
 
+  it("会話の紐づけなしで、既定のプロジェクト（か projectName）に送れる。新しい会話（別の接続）でも同じ", async () => {
+    const h = harness();
+    const { a, b, hostA, hostB } = await pair(h);
+    const send = (host: typeof hostA, extra: object = {}) =>
+      host.tool("souieba_context_create", { text: "前処理を変えたら精度が上がった", classification: "progress", idempotencyKey: key(), ...extra });
+    // プロジェクトがなければ、どこに送るかを聞くよう返す
+    const none = await send(hostA);
+    expect([none.ok, none.error.code]).toEqual([false, "no_default_project"]);
+    // 最初に作ったプロジェクトが既定になる
+    const { projectId } = await shareToB(h, a, hostA, b.personId);
+    expect((await a.api("POST", "/api/app/call", { name: "souieba_app_snapshot", arguments: {} })).body.data.defaultProjectId).toBe(projectId);
+    const sent = await send(hostA);
+    expect(sent.data.deliveredTo).toBe(1);
+    // 新しい会話（別の接続）からも、紐づけなしで同じプロジェクトに送れる
+    const newChat = await h.connectHost(a);
+    expect((await send(newChat)).data.deliveredTo).toBe(1);
+    expect((await hostB.tool("souieba_context_get")).data.from.displayName).toBe("あおい");
+    // 既定を別のプロジェクトにすると、そちら（自動共有オフ）に入る。projectName で前のプロジェクトにも送れる
+    const other = await hostA.tool("souieba_project_manage", { action: "create", name: "研究" });
+    expect((await send(hostA)).data.deliveredTo).toBe(1);
+    await hostA.tool("souieba_project_manage", { action: "set_default", projectId: other.data.projectId });
+    expect((await send(hostA)).data.reason).toBe("auto_share_off");
+    expect((await send(hostA, { projectName: "個人開発" })).data.deliveredTo).toBe(1);
+    const unknown = await send(hostA, { projectName: "ない" });
+    expect(unknown.error.code).toBe("project_not_found");
+    // プロジェクトごとの紐づけは、設定画面に会話として出さない
+    const snap = (await a.api("POST", "/api/app/call", { name: "souieba_app_snapshot", arguments: {} })).body.data;
+    expect(snap.threads.map((x: any) => x.label)).toEqual(["作業"]);
+    // 既定を消すと、残りが1つならそれが既定になる
+    await hostA.tool("souieba_project_manage", { action: "delete", projectId: other.data.projectId });
+    expect((await send(hostA)).data.deliveredTo).toBe(1);
+  });
+
   it("近況を送る・会話を紐づける結果に、届いている友人の近況を1件添える（Skills も Events も使えないホスト向け）", async () => {
     const h = harness();
     const { a, b, hostA, hostB } = await pair(h);
