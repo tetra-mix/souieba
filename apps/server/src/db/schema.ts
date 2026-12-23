@@ -32,6 +32,8 @@ export const persons = sqliteTable("persons", {
   friendRequests: text("friend_requests", { enum: ["everyone", "groups", "nobody"] }).notNull().default("everyone"),
   /** 「改善に協力する」。オンの間に作った近況は、本文ごと分析用の記録（analysis_records）に残す。Beta の間は最初からオン */
   improvementOptIn: integer("improvement_opt_in", { mode: "boolean" }).notNull().default(true),
+  /** 近況の送り先を指定しないときに使うプロジェクト。新しい会話でも、紐づけなしで送れるようにする */
+  defaultProjectId: text("default_project_id"),
   createdAt: text("created_at").notNull(),
   deletedAt: text("deleted_at"),
 });

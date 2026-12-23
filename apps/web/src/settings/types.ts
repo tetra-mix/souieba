@@ -36,6 +36,8 @@ export type Snapshot = {
   webUrl: string;
   me: Profile;
   projects: { projectId: string; name: string; createdAt: string; settings: ScopeView }[];
+  /** 送り先を指定しない近況の届け先 */
+  defaultProjectId: string | null;
   threads: { bindingId: string; projectId: string; label: string; lastUsedAt: string | null; settings: ScopeView }[];
   connections: {
     connectionId: string;

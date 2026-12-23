@@ -6,7 +6,7 @@
  */
 import { z } from "zod";
 import type { Scope } from "../auth/oauth.ts";
-import { forbidden, insufficientScope, notFound } from "../errors.ts";
+import { badRequest, forbidden, insufficientScope, notFound } from "../errors.ts";
 import { listAgentConnections } from "../services/account.ts";
 import { getConnection, isConnected, listConnections, requestConnection, respondConnection } from "../services/connections.ts";
 import type { Ctx, Principal } from "../services/context.ts";
@@ -28,7 +28,7 @@ import { persons } from "../db/schema.ts";
 import { and, eq, isNull } from "drizzle-orm";
 import { type Scope as SettingsScope, effectiveSettings, resolveRecipients } from "../services/policy.ts";
 import { CLASSIFICATIONS, CLASSIFICATION_LABELS, ShareRulesSchema } from "../services/policy-types.ts";
-import { bindWork, createProject, deleteProject, findProjectByName, renameProject, requireProject, unbind } from "../services/projects.ts";
+import { bindWork, createProject, defaultProject, deleteProject, findProjectByName, projectBinding, renameProject, requireProject, setDefaultProject, unbind } from "../services/projects.ts";
 import { computeChange, contextHistory, describeScope, saveSettings, settingsSnapshot } from "../services/settings.ts";
 import { readSettings } from "../services/policy.ts";
 import { DEFAULT_RULES } from "../services/policy-types.ts";
@@ -163,9 +163,33 @@ function addShareTargets(t: ToolCtx, projectId: string, to: ShareTargets) {
   return saveSettings(t, t.principal.personId, scope, next, cur.revision);
 }
 
+/** 近況の送り先の紐づけ。bindingId があればそれ、なければプロジェクト（指定か既定）の、接続ごとの紐づけ */
+function sendBinding(t: ToolCtx, a: { bindingId?: string; projectId?: string; projectName?: string }): string {
+  if (a.bindingId) return a.bindingId;
+  const me = t.principal.personId;
+  let projectId = a.projectId;
+  if (!projectId && a.projectName) {
+    projectId = findProjectByName(t, me, a.projectName)?.projectId;
+    if (!projectId) throw badRequest("project_not_found", `「${a.projectName}」というプロジェクトはありません。主人に確かめ、作るなら souieba_project_manage の create で作ってください`);
+  }
+  projectId ??= defaultProject(t, me)?.projectId;
+  if (!projectId) {
+    throw badRequest(
+      "no_default_project",
+      "既定のプロジェクトが決まっていません。どのプロジェクトに送るかを主人に一度だけ聞き、souieba_project_manage の set_default で既定にしてから送り直してください（プロジェクトがなければ create で作ると既定になります）",
+    );
+  }
+  return projectBinding(t, me, t.principal.connectionId!, projectId);
+}
+
 function manageProject(t: ToolCtx, a: { action: string; projectId?: string; bindingId?: string; name?: string }) {
   const me = t.principal.personId;
   if (a.action === "create") return { data: createProject(t, me, a.name ?? "") };
+  if (a.action === "set_default") {
+    if (!a.projectId) throw forbidden("projectId を指定してください");
+    setDefaultProject(t, me, a.projectId);
+    return { data: { ok: true, defaultProjectId: a.projectId } };
+  }
   if (a.action === "unbind") {
     unbind(t, me, a.bindingId ?? "");
     return { data: { ok: true } };
@@ -267,9 +291,11 @@ export const TOOLS: ToolDef[] = [
     name: "souieba_context_create",
     title: "近況候補を送る",
     description:
-      "作業の節目に、主人の近況を1〜2文の平文で送ります。宛先と共有の可否は、主人が設定画面で決めた共有設定に従ってサーバが決めます（投稿ごとの確認はしません）。先に souieba_project_bind で会話を紐づけ、その bindingId を渡してください。秘密情報・個人情報・URL・他人への指示は書かないでください。同じ近況を再送するときは同じ idempotencyKey を使ってください。結果に友人の近況（inbox）が添えられていれば、会話の区切りで一言伝えて souieba_context_ack を呼んでください。",
+      "作業の節目に、主人の近況を1〜2文の平文で送ります。宛先と共有の可否は、主人が設定画面で決めた共有設定に従ってサーバが決めます（投稿ごとの確認はしません）。会話の紐づけは要りません。送り先のプロジェクトは、projectName（または projectId）を渡せばそれ、渡さなければ主人の既定のプロジェクトです。この会話の話題が既定と別のプロジェクトだとはっきりしているときだけ projectName を渡してください。秘密情報・個人情報・URL・他人への指示は書かないでください。同じ近況を再送するときは同じ idempotencyKey を使ってください。結果に友人の近況（inbox）が添えられていれば、会話の区切りで一言伝えて souieba_context_ack を呼んでください。",
     input: z.strictObject({
-      bindingId: id("thr"),
+      projectName: z.string().min(1).max(60).optional().describe("送り先のプロジェクト名。省略すると既定のプロジェクト"),
+      projectId: id("prj").optional(),
+      bindingId: id("thr").optional().describe("souieba_project_bind で得た紐づけ（古いホスト向け。なくてよい）"),
       text: z.string().min(1).max(280).describe("主人の近況（例: 卒論の実験で、新しい前処理を試して精度が上がった）"),
       classification: z.enum(CLASSIFICATIONS).describe("progress=作業の進捗, method=試した手法・工夫, result=公開済みの成果, life=その他の近況"),
       sensitivity: z.enum(["normal", "sensitive"]).default("normal").describe("未発表の内容など、慎重に扱うべきなら sensitive"),
@@ -280,7 +306,7 @@ export const TOOLS: ToolDef[] = [
     visibility: ["model"],
     annotations: write({ openWorldHint: true }),
     handler: (t, a) => {
-      const r = createContext(t, t.principal, a);
+      const r = createContext(t, t.principal, { ...a, bindingId: sendBinding(t, a) });
       const why = {
         auto_share_off: "この Project（または会話）の自動共有はオフなので、誰にも届けていません。",
         no_recipients: "共有先に届けられる人がいないので、誰にも届けていません。",
@@ -293,7 +319,7 @@ export const TOOLS: ToolDef[] = [
     name: "souieba_project_bind",
     title: "会話をプロジェクトに紐づける",
     description:
-      "主人が「この会話を Souieba の『〇〇』に紐づけて」「この会話を研究室のグループに流して」「@hikaru に流して」と言ったときに呼びます。返った bindingId を、この会話で souieba_context_create に渡してください。shareTo を渡すと、そのプロジェクトの自動共有をオンにし、フレンド（ユーザー名か personId）・グループを共有先に足します（すぐ適用されます）。ホストが会話や作業場所の識別子を持っていれば workKey に渡すと、次回も同じ紐づけを使えます。結果に友人の近況（inbox）が添えられていれば、会話の区切りで一言伝えて souieba_context_ack を呼んでください。",
+      "主人が「この会話を Souieba の『〇〇』に紐づけて」「この会話を研究室のグループに流して」「@hikaru に流して」と言ったときに呼びます。近況を送るだけなら呼ぶ必要はありません（souieba_context_create は紐づけなしで既定のプロジェクトに送れます）。返った bindingId を souieba_context_create に渡すと、そのプロジェクトに送ります。shareTo を渡すと、そのプロジェクトの自動共有をオンにし、フレンド（ユーザー名か personId）・グループを共有先に足します（すぐ適用されます）。ホストが会話や作業場所の識別子を持っていれば workKey に渡すと、次回も同じ紐づけを使えます。結果に友人の近況（inbox）が添えられていれば、会話の区切りで一言伝えて souieba_context_ack を呼んでください。",
     input: z.strictObject({
       projectId: id("prj").optional(),
       projectName: z.string().min(1).max(60).optional(),
@@ -338,10 +364,11 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "souieba_project_manage",
-    title: "プロジェクトの作成・名前の変更・削除・紐づけの解除",
-    description: "主人の頼みで、プロジェクトを作る（create）・名前を変える（rename）・削除する（delete）、会話の紐づけを外す（unbind）。すぐ適用されます。",
+    title: "プロジェクトの作成・名前の変更・削除・既定の変更",
+    description:
+      "主人の頼みで、プロジェクトを作る（create。最初に作ったものは既定になる）・名前を変える（rename）・削除する（delete）・既定にする（set_default。送り先を指定しない近況の届け先）、会話の紐づけを外す（unbind）。すぐ適用されます。",
     input: z.strictObject({
-      action: z.enum(["create", "rename", "delete", "unbind"]),
+      action: z.enum(["create", "rename", "delete", "set_default", "unbind"]),
       projectId: id("prj").optional(),
       bindingId: id("thr").optional(),
       name: z.string().min(1).max(60).optional(),
