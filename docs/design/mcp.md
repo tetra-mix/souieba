@@ -5,7 +5,7 @@
 - `POST /mcp` だけ（GET・DELETE は 405）。1回の POST に JSON-RPC のメッセージ1つ（2025-03-26 の作法のバッチ＝配列も、20件まで受けて配列で返す）。応答は JSON。`Accept` が `text/event-stream` だけのホストには、同じ応答を SSE の1イベントにして返す。`/mcp/`（末尾の /）でも同じ。
 - 対応する版は `2026-07-28`・`2025-11-25`・`2025-06-18`・`2025-03-26`・`2024-11-05`。`MCP-Protocol-Version` ヘッダが知らない版でも断らない。宣言していない `logging/setLevel`・`completion/complete` も、何もせずに成功を返す（呼んでくるホストがあるため）。
 - 古い HTTP+SSE トランスポート（`GET /sse`）には対応しない。それしか話せないホストは `mcp-remote` などの橋渡しを使う。
-- `2026-07-28` は initialize がなく、要求ごとに `_meta` で版（`io.modelcontextprotocol/protocolVersion`）とクライアントの能力（`clientCapabilities`）を受け取る。`server/discover` で対応する版と能力を返し、結果には `resultType` と `_meta` の `serverInfo` を付ける。`_meta` が足りなければ 400（-32602）、知らない版は 400（-32022）。MCP Apps に対応しているかは、要求ごとの能力で決める。Claude Code（2.1.337）はこの版で `server/discover` から始める。
+- `2026-07-28` は initialize がなく、要求ごとに `_meta` で版（`io.modelcontextprotocol/protocolVersion`）とクライアントの能力（`clientCapabilities`）を受け取る。`server/discover` で対応する版と能力を返し、結果には `resultType` と `_meta` の `serverInfo` を付ける。`server/discover`・各一覧・`resources/read` の結果には、仕様で必須のキャッシュの目安（`ttlMs`・`cacheScope`）も付ける（どれも利用者ごとに変わらないので `public`、5分。欠けると ChatGPT は設定画面の HTML を捨て、画面が開かない）。`_meta` が足りなければ 400（-32602）、知らない版は 400（-32022）。MCP Apps に対応しているかは、要求ごとの能力で決める。Claude Code（2.1.337）はこの版で `server/discover` から始める。
 - `2025-11-25` までは、`initialize` で `Mcp-Session-Id` に署名付きの値（`mcs1.<payload>.<hmac>`、中身はホストが MCP Apps に対応するか・接続 ID・版）を返し、以後の要求でそれを確かめる。
 
 ## ツール
