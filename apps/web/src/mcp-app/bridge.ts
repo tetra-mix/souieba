@@ -64,14 +64,20 @@ export class HostBridge {
     this.listeners.set(method, [...(this.listeners.get(method) ?? []), fn]);
   }
 
-  async initialize() {
+  async initialize(name: string) {
     const r = await this.request<{ hostContext?: { theme?: "light" | "dark" } }>("ui/initialize", {
-      appInfo: { name: "souieba-settings", version: "3.2.0" },
+      appInfo: { name, version: "3.2.0" },
       appCapabilities: {},
       protocolVersion: PROTOCOL_VERSION,
     });
     this.notify("ui/notifications/initialized", {});
     return r;
+  }
+
+  /** 主人の発言として会話に送る（主人がボタンを押したときだけ使う）。ホストが断ったら投げる */
+  async sendMessage(text: string) {
+    const r = await this.request<{ isError?: boolean } | undefined>("ui/message", { role: "user", content: [{ type: "text", text }] });
+    if (r?.isError) throw new Error("ホストがメッセージを受け付けませんでした");
   }
 
   /** 中身の高さが変わったらホストに知らせる（iframe の高さを合わせてもらう） */

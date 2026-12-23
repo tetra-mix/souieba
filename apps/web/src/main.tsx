@@ -9,6 +9,7 @@ import { Home } from "./pages/Home.tsx";
 import { Invite } from "./pages/Invite.tsx";
 import { Login } from "./pages/Login.tsx";
 import { Signup } from "./pages/Signup.tsx";
+import { Start } from "./pages/Start.tsx";
 import { SettingsApp } from "./settings/SettingsApp.tsx";
 import { webTransport } from "./settings/web-transport.ts";
 import { Layout } from "./ui/Layout.tsx";
@@ -24,10 +25,11 @@ const TITLES: Record<string, string> = {
   "/invite": "招待",
   "/oauth/authorize": "AI ホストの接続",
   "/account": "アカウント",
+  "/start": "はじめる",
   "/settings": "共有の設定",
   "/admin": "管理画面",
 };
-const NEEDS_LOGIN = new Set(["/account", "/settings", "/admin"]);
+const NEEDS_LOGIN = new Set(["/account", "/start", "/settings", "/admin"]);
 
 function App() {
   const path = usePath();
@@ -97,6 +99,9 @@ function App() {
       break;
     case "/account":
       page = me ? <Account me={me} reload={reload} /> : <Loading />;
+      break;
+    case "/start":
+      page = me ? <Start me={me} /> : <Loading />;
       break;
     case "/settings":
       page = me ? <SettingsApp transport={webTransport} /> : <Loading />;

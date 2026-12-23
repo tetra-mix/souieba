@@ -21,17 +21,19 @@ import {
   resolveRecipients,
   writeSettings,
 } from "./policy.ts";
-import { CLASSIFICATION_LABELS, type ShareRules, ShareRulesSchema, normalizeRules } from "./policy-types.ts";
+import { CLASSIFICATION_LABELS, DOMAIN_LABELS, type ShareRules, ShareRulesSchema, normalizeRules, toRuntimePolicy } from "./policy-types.ts";
 import { defaultProject, listBindings, listProjects } from "./projects.ts";
+import { scanSecrets } from "./scanner.ts";
 
 /** projectRevision: 会話の設定を消して Project の設定に戻すとき、差分を計算した時点の Project の revision */
 type SettingsPayload = { scope: Scope; rules: ShareRules | null; baseRevision: number; projectRevision?: number };
 
 /** 設定画面に出す、ある範囲の設定とその結果（実際に届く人・除外した人・共有できる内容） */
 export function describeScope(ctx: Ctx, me: string, scope: Scope) {
-  requireScope(ctx, me, scope);
+  const { projectId } = requireScope(ctx, me, scope);
   const stored = readSettings(ctx, scope);
-  const effective = scope.type === "thread" && !stored.saved ? currentRulesFor(ctx, me, scope).rules : stored.rules;
+  const inherited = scope.type === "thread" && !stored.saved ? readSettings(ctx, { type: "project", id: projectId }) : stored;
+  const effective = inherited.rules;
   const res = resolveRecipients(ctx, me, effective);
   const names = displayNames(ctx, [...res.recipients.keys(), ...res.excluded]);
   return {
@@ -39,6 +41,8 @@ export function describeScope(ctx: Ctx, me: string, scope: Scope) {
     saved: stored.saved,
     revision: stored.revision,
     rules: stored.rules,
+    /** 近況を選ぶ AI に渡す、今の共有の条件。revision を souieba_context_create の policyRevision に渡す */
+    policy: toRuntimePolicy(effective, inherited.policyRevision),
     /** スレッドに設定がないとき、代わりに適用されている Project の設定 */
     inheritedFromProject: scope.type === "thread" && !stored.saved,
     effective: {
@@ -67,6 +71,7 @@ export function settingsSnapshot(ctx: Ctx, me: string) {
     connections: listConnections(ctx, me),
     groups: listMyGroups(ctx, me),
     classifications: Object.entries(CLASSIFICATION_LABELS).map(([classification, label]) => ({ classification, label })),
+    domains: Object.entries(DOMAIN_LABELS).map(([domain, label]) => ({ domain, label })),
   };
 }
 
@@ -76,6 +81,7 @@ function describeDiff(ctx: Ctx, d: SettingsDiff) {
     expands: d.expands,
     enabling: d.enabling,
     allowingSensitive: d.allowingSensitive,
+    relaxingExclusions: d.relaxingExclusions,
     addedRecipients: d.addedRecipients.map((id) => ({ personId: id, displayName: names.get(id) ?? "（不明）" })),
     removedRecipients: d.removedRecipients.map((id) => ({ personId: id, displayName: names.get(id) ?? "（不明）" })),
     addedTargets: d.addedTargets,
@@ -83,10 +89,20 @@ function describeDiff(ctx: Ctx, d: SettingsDiff) {
   };
 }
 
-function parseRules(input: unknown): ShareRules {
+/** before は今の設定。除外の項目を省いた保存では、今の値を残す（黙って除外を消さない） */
+function parseRules(input: unknown, before: ShareRules): ShareRules {
   const r = ShareRulesSchema.safeParse(input);
   if (!r.success) throw badRequest("invalid_settings", "共有設定の形が不正です", { issues: r.error.issues.map((i) => i.path.join(".")) });
-  return normalizeRules(r.data);
+  // 除外条件は AI ホストの永続指示に入るので、秘密情報を書かせない
+  if (r.data.customExclusions?.some((x) => scanSecrets(x).length > 0)) {
+    throw badRequest("invalid_settings", "除外条件に、秘密情報や個人情報らしき文字列が含まれています。具体的な値は書かず、種類で書いてください");
+  }
+  return normalizeRules({
+    ...r.data,
+    deniedDomains: r.data.deniedDomains ?? before.deniedDomains,
+    customExclusions: r.data.customExclusions ?? before.customExclusions,
+    publicResultsOnly: r.data.publicResultsOnly ?? before.publicResultsOnly,
+  });
 }
 
 function summarizeSettings(ctx: Ctx, me: string, p: SettingsPayload, diff: ReturnType<typeof describeDiff>): string {
@@ -100,6 +116,7 @@ function summarizeSettings(ctx: Ctx, me: string, p: SettingsPayload, diff: Retur
   if (diff.addedRecipients.length) parts.push(`届く人を追加: ${diff.addedRecipients.map((r) => r.displayName).join("、")}`);
   if (diff.addedContents.length) parts.push(`内容を追加: ${diff.addedContents.join("、")}`);
   if (diff.allowingSensitive) parts.push("機微な近況も共有");
+  if (diff.relaxingExclusions) parts.push("除外をゆるめる");
   return `「${scopeName}」の共有設定: ${parts.join(" / ") || "変更"}`;
 }
 
@@ -115,7 +132,7 @@ export function computeChange(ctx: Ctx, me: string, scope: Scope, rulesInput: un
     after = project.rules;
     projectRevision = project.revision;
   } else {
-    after = parseRules(rulesInput);
+    after = parseRules(rulesInput, before);
   }
   return { before, after, projectRevision, diff: describeDiff(ctx, diffSettings(ctx, me, before, after)) };
 }

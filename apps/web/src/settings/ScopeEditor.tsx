@@ -1,11 +1,14 @@
 import { Fieldset } from "@base-ui/react/fieldset";
 import { Form } from "@base-ui/react/form";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, CheckboxField, ErrorNotice, Notice, SwitchField } from "../ui/kit.tsx";
+import { Button, CheckboxField, ErrorNotice, Notice, SwitchField, TextField } from "../ui/kit.tsx";
 import { useAction, useSettings } from "./context.tsx";
 import { toggle } from "./shared.tsx";
 import type { Preview, SaveResult, ScopeView, SettingsScope, ShareRules } from "./types.ts";
 
+const exclusionLines = (text: string) => text.split("\n").map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean);
+
+/** サーバと同じ形にそろえる。除外の3つは、省くと「今の値を残す」になるので必ず入れる */
 function normalize(r: ShareRules): ShareRules {
   const u = <T extends string>(xs: T[]) => [...new Set(xs)].sort();
   return {
@@ -14,6 +17,9 @@ function normalize(r: ShareRules): ShareRules {
     excludes: u(r.excludes),
     classifications: u(r.classifications),
     allowSensitive: r.allowSensitive,
+    deniedDomains: u(r.deniedDomains ?? []),
+    customExclusions: exclusionLines(r.customExclusions?.join("\n") ?? ""),
+    publicResultsOnly: r.publicResultsOnly ?? false,
   };
 }
 const sameRules = (a: ShareRules, b: ShareRules) => JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
@@ -47,7 +53,7 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
     }
     let live = true;
     const timer = setTimeout(() => {
-      t.call<Preview>("souieba_app_preview", { scope, rules }).then(
+      t.call<Preview>("souieba_app_preview", { scope, rules: normalize(rules) }).then(
         (p) => live && setPreview(p),
         () => live && setPreview(null),
       );
@@ -88,7 +94,7 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
       className="flex flex-col gap-5"
       onSubmit={(e) => {
         e.preventDefault();
-        void run(() => t.call<SaveResult>("souieba_policy_set", { scope, rules, baseRevision: view.revision })).then((r) => {
+        void run(() => t.call<SaveResult>("souieba_policy_set", { scope, rules: normalize(rules), baseRevision: view.revision })).then((r) => {
           if (r) setSaved(r.summary);
         });
       }}
@@ -142,6 +148,33 @@ export function ScopeEditor({ view, initialRules }: { view: ScopeView; initialRu
               onChange={(v) => set({ allowSensitive: v })}
               label="「機微」とした近況も共有する"
               description="ふだんはオフのままにしてください。"
+            />
+            <CheckboxField
+              checked={rules.publicResultsOnly ?? false}
+              onChange={(v) => set({ publicResultsOnly: v })}
+              label="公開済みの成果だけを共有する"
+              description="オンにすると、途中経過や日常の話は届きません。"
+            />
+          </Fieldset.Root>
+
+          <Fieldset.Root className="m-0 flex flex-col gap-1 border-0 p-0">
+            <Fieldset.Legend className="mb-1 text-[15px] font-bold">共有しない話</Fieldset.Legend>
+            {snap.domains.map((d) => (
+              <CheckboxField
+                key={d.domain}
+                checked={rules.deniedDomains?.includes(d.domain) ?? false}
+                onChange={(v) => set({ deniedDomains: toggle(rules.deniedDomains ?? [], d.domain, v) })}
+                label={d.label}
+              />
+            ))}
+            {!!rules.deniedDomains?.length && <p className="m-0 text-sm text-muted">選んだ話が混ざる近況と、どの話か分からない近況も止めます。</p>}
+            <TextField
+              className="mt-2"
+              label="ほかに共有しないこと"
+              description="1行に1つ、種類で書いてください（例: 未公開の研究の内容）。AI が送る前に照らし合わせます。"
+              value={rules.customExclusions?.join("\n") ?? ""}
+              onChange={(e) => set({ customExclusions: e.currentTarget.value ? e.currentTarget.value.split("\n") : [] })}
+              render={<textarea rows={2} className="resize-y py-2" />}
             />
           </Fieldset.Root>
 

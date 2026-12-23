@@ -4,7 +4,7 @@
  * 受ける側: 届いた順（created_at, id）に先頭の1件だけを短時間予約して返し、伝えたら ack で伝達済みにする。
  * 予約が切れたら再取得できる。期限切れ・撤回・認可を失った近況は飛ばす。Push（Webhook）は Pull を促す通知にすぎない。
  */
-import { and, asc, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { deliveries, sharedContexts } from "../db/schema.ts";
 import { chunks, MAX_BOUND_PARAMS } from "../db/index.ts";
 import { newId, newSecret } from "../lib/crypto.ts";
@@ -16,7 +16,7 @@ import { enqueueContextAvailable } from "./events.ts";
 import { deleteRecordOfContext, recordContext } from "./improvement.ts";
 import { getPerson } from "./persons.ts";
 import { effectiveSettings, resolveRecipients } from "./policy.ts";
-import type { Classification } from "./policy-types.ts";
+import { type ActivityDomain, type Classification, type Content, needsPolicyRevision, refusalReason, toRuntimePolicy } from "./policy-types.ts";
 import { requireBinding } from "./projects.ts";
 import { checkContextText, describeReasons, escapeForBlock } from "./safety.ts";
 
@@ -25,6 +25,8 @@ export const DEFAULT_TTL_MS = 7 * DAY_MS;
 export const MAX_TTL_MS = 30 * DAY_MS;
 /** 取得した1件を、他のホストに渡さない時間 */
 export const RESERVATION_MS = 5 * MINUTE_MS;
+/** 同じ文の近況を、送り直しとみなす時間 */
+const DUPLICATE_WINDOW_MS = 6 * HOUR_MS;
 /** 1人が1時間に送れる近況の数 */
 const MAX_CREATES_PER_HOUR = 30;
 
@@ -35,10 +37,23 @@ export type CreateInput = {
   sensitivity: "normal" | "sensitive";
   idempotencyKey: string;
   ttlHours?: number;
+  domain?: ActivityDomain;
+  publicResult?: boolean;
+  /** 近況を選んだときに AI が見ていた、共有の条件の番号 */
+  policyRevision?: number;
+};
+
+export type CreateResult = {
+  /** 共有の条件に合わず、残さなかったときは null */
+  contextId: string | null;
+  deliveredTo: number;
+  duplicate: boolean;
+  status: string;
+  reason: string | null;
 };
 
 /** 近況候補を送る（FR-05, FR-06）。保存済みの共有設定と Safety Filter を通ったものだけ配信する */
-export function createContext(ctx: Ctx, p: Principal, input: CreateInput) {
+export function createContext(ctx: Ctx, p: Principal, input: CreateInput): CreateResult {
   const connectionId = requireConnectionId(p);
   const me = p.personId;
   const existing = ctx.db
@@ -52,6 +67,7 @@ export function createContext(ctx: Ctx, p: Principal, input: CreateInput) {
       existing.bindingId === input.bindingId &&
       existing.classification === input.classification &&
       existing.sensitivity === (input.sensitivity ?? "normal") &&
+      existing.domain === (input.domain ?? null) &&
       (existing.body === null || (() => {
         const c = checkContextText(input.text);
         return c.ok && c.text === existing.body;
@@ -59,7 +75,7 @@ export function createContext(ctx: Ctx, p: Principal, input: CreateInput) {
     if (!same) throw conflict("idempotency_mismatch", "この idempotencyKey は別の近況に使われています。新しい近況には新しいキーを使ってください");
     // 再試行。同じ結果を返し、重複して配信しない
     const n = ctx.db.select({ id: deliveries.id }).from(deliveries).where(eq(deliveries.contextId, existing.id)).all().length;
-    return { contextId: existing.id, deliveredTo: n, duplicate: true, status: existing.status, reason: null as string | null };
+    return { contextId: existing.id, deliveredTo: n, duplicate: true, status: existing.status, reason: null };
   }
   const binding = requireBinding(ctx, me, connectionId, input.bindingId);
 
@@ -71,13 +87,33 @@ export function createContext(ctx: Ctx, p: Principal, input: CreateInput) {
     .get();
   if ((recent?.n ?? 0) >= MAX_CREATES_PER_HOUR) throw tooManyRequests("近況の送信が多すぎます。1時間あたり30件までです");
 
+  const { settings } = effectiveSettings(ctx, binding.projectId, binding.id);
+  const content: Content = { classification: input.classification, sensitivity: input.sensitivity, domain: input.domain, publicResult: input.publicResult };
+  // 古い条件で選んだ近況は、本文を見ずに返す。止めている間は、条件を読み直させるまでもない
+  const stale = input.policyRevision === undefined ? needsPolicyRevision(settings.rules) : input.policyRevision !== settings.policyRevision;
+  if (settings.rules.enabled && stale) {
+    audit(ctx, { actorId: me, action: "context.create", target: binding.id, decision: "info", reason: "policy_stale" });
+    throw conflict(
+      "policy_stale",
+      "共有の条件が新しくなっています。details.policy の条件（allowedClassifications・deniedDomains・customExclusions・publicResultsOnly）に照らして、この近況を送ってよいかを考え直し、よければ domain と policyRevision（policy.revision）を付けて送り直してください。当てはまるか迷うなら送らないでください",
+      { policy: toRuntimePolicy(settings.rules, settings.policyRevision) },
+    );
+  }
+  const refused = refusalReason(settings.rules, content);
+  if (refused) {
+    // 共有しないと決まっている近況は、本文をどこにも残さない（理由のコードだけを残す）
+    audit(ctx, { actorId: me, action: "context.create", target: binding.id, decision: "info", reason: refused });
+    recordContext(ctx, p, { contextId: null, body: null, classification: input.classification, sensitivity: input.sensitivity, outcome: "not_shared", reason: refused, recipients: 0 });
+    return { contextId: null, deliveredTo: 0, duplicate: false, status: "not_shared", reason: refused };
+  }
+
   const safety = checkContextText(input.text);
   if (!safety.ok) {
     audit(ctx, { actorId: me, action: "context.create", target: binding.id, decision: "deny", reason: safety.reasons.join(",") });
-    // 断った理由を改善に使う。秘密情報・個人情報らしき文字列で断ったものは、本文を残さない
+    // 断った理由を改善に使う。本文は残さない
     recordContext(ctx, p, {
       contextId: null,
-      body: safety.reasons.some((r) => r.startsWith("secret:")) ? null : input.text.normalize("NFKC").replace(/\s+/g, " ").trim().slice(0, 1000),
+      body: null,
       classification: input.classification,
       sensitivity: input.sensitivity,
       outcome: "rejected",
@@ -89,18 +125,32 @@ export function createContext(ctx: Ctx, p: Principal, input: CreateInput) {
     });
   }
 
+  // 会話が変わると idempotencyKey も変わるので、少し前に届けた同じ文は、届け直さない
+  const sentSame = ctx.db
+    .select({ id: sharedContexts.id, status: sharedContexts.status })
+    .from(sharedContexts)
+    .where(
+      and(
+        eq(sharedContexts.ownerId, me),
+        eq(sharedContexts.projectId, binding.projectId),
+        eq(sharedContexts.classification, input.classification),
+        eq(sharedContexts.status, "active"),
+        eq(sharedContexts.body, safety.text),
+        gt(sharedContexts.createdAt, new Date(ctx.now.getTime() - DUPLICATE_WINDOW_MS).toISOString()),
+        exists(ctx.db.select({ id: deliveries.id }).from(deliveries).where(eq(deliveries.contextId, sharedContexts.id))),
+      ),
+    )
+    .orderBy(desc(sharedContexts.createdAt))
+    .get();
+  if (sentSame) {
+    audit(ctx, { actorId: me, action: "context.create", target: sentSame.id, decision: "info", reason: "duplicate_text" });
+    return { contextId: sentSame.id, deliveredTo: 0, duplicate: true, status: sentSame.status, reason: "duplicate_text" };
+  }
+
   const ttlMs = Math.min(Math.max((input.ttlHours ?? DEFAULT_TTL_MS / HOUR_MS) * HOUR_MS, HOUR_MS), MAX_TTL_MS);
   const expiresAt = isoAfter(ctx.now, ttlMs);
-  const { settings } = effectiveSettings(ctx, binding.projectId, binding.id);
-  const res = resolveRecipients(ctx, me, settings.rules, { classification: input.classification, sensitivity: input.sensitivity });
-  const recipients = [...res.recipients.keys()];
-  const reason = !settings.rules.enabled
-    ? "auto_share_off"
-    : recipients.length === 0
-      ? settings.rules.classifications.includes(input.classification) && (input.sensitivity === "normal" || settings.rules.allowSensitive)
-        ? "no_recipients"
-        : "content_not_allowed"
-      : null;
+  const recipients = [...resolveRecipients(ctx, me, settings.rules, content).recipients.keys()];
+  const reason = recipients.length === 0 ? "no_recipients" : null;
 
   const contextId = newId("ctx");
   const now = ctx.now.toISOString();
@@ -115,6 +165,8 @@ export function createContext(ctx: Ctx, p: Principal, input: CreateInput) {
         body: safety.text,
         classification: input.classification,
         sensitivity: input.sensitivity,
+        domain: input.domain ?? null,
+        publicResult: input.publicResult ?? false,
         status: "active",
         idempotencyKey: input.idempotencyKey,
         revision: 1,
@@ -136,7 +188,7 @@ export function createContext(ctx: Ctx, p: Principal, input: CreateInput) {
     for (const r of rows) enqueueContextAvailable(ctx, r.recipientId, { handle: newSecret("ctxh", 18), expiresAt, revision: 1 });
     recordContext(ctx, p, {
       contextId,
-      body: safety.text,
+      body: recipients.length > 0 ? safety.text : null,
       classification: input.classification,
       sensitivity: input.sensitivity,
       outcome: recipients.length > 0 ? "shared" : "not_shared",
@@ -157,6 +209,8 @@ function stillDeliverable(ctx: Ctx, recipientId: string, ctxRow: typeof sharedCo
   const res = resolveRecipients(ctx, ctxRow.ownerId, settings.rules, {
     classification: ctxRow.classification as Classification,
     sensitivity: ctxRow.sensitivity,
+    domain: ctxRow.domain as ActivityDomain | null,
+    publicResult: ctxRow.publicResult,
   });
   return res.recipients.has(recipientId);
 }

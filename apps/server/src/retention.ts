@@ -1,10 +1,11 @@
 /**
  * 保持期間の処理（毎日 cron で呼ぶ）。設計書 7 章の既定値:
  *  Shared Context 90 日・Delivery 30 日・監査 180 日・削除したアカウントは 30 日以内に物理削除。
+ *  初期設定の途中の状態は 24 時間で消す。
  *  期限切れの登録・ログインの途中の状態（Passkey のチャレンジ）・認可コード・トークン・セッション・0.8 までの確認待ちも消す。
  *  改善のための記録は 90 日、対応済み・見送りにした改善要求は 180 日で消す。
  */
-import { and, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt, notInArray, or, sql } from "drizzle-orm";
 import type { DB } from "./db/index.ts";
 import { ANALYSIS_RETENTION_DAYS, FEEDBACK_RETENTION_DAYS } from "./services/improvement.ts";
 import {
@@ -22,6 +23,8 @@ import {
   oauthClients,
   oauthCodes,
   oauthTokens,
+  onboardingOperations,
+  onboardingSessions,
   pendingActions,
   persons,
   sharedContexts,
@@ -64,6 +67,9 @@ export function runRetention(db: DB, now: Date) {
     db.delete(authFlows).where(lt(authFlows.expiresAt, n)).run();
     db.delete(oauthCodes).where(lt(oauthCodes.expiresAt, n)).run();
     db.delete(oauthTokens).where(or(lt(oauthTokens.expiresAt, n), lt(oauthTokens.revokedAt, ago(now, 1)))).run();
+    // 初期設定の途中の状態（招待リンクを暗号化して持つ）は、期限（24時間）で消す
+    db.delete(onboardingSessions).where(lt(onboardingSessions.expiresAt, n)).run();
+    db.delete(onboardingOperations).where(notInArray(onboardingOperations.sessionId, db.select({ id: onboardingSessions.id }).from(onboardingSessions))).run();
     db.delete(webSessions).where(lt(webSessions.expiresAt, n)).run();
     db.update(pendingActions).set({ status: "expired" }).where(and(eq(pendingActions.status, "pending"), lt(pendingActions.expiresAt, n))).run();
     db.delete(pendingActions).where(lt(pendingActions.createdAt, ago(now, 30))).run();

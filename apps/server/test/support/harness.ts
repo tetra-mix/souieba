@@ -59,7 +59,7 @@ export function harness(opts: { config?: Partial<Config>; fetcher?: AppDeps["fet
     remoteAddr: () => "203.0.113.5",
     log: () => {},
     fetcher,
-    loadSettingsHtml: async () => "<!doctype html><title>settings</title>",
+    loadUiHtml: async (page) => `<!doctype html><title>${page}</title>`,
     wakeOutbox: () => {
       wakes++;
     },

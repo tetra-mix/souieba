@@ -65,14 +65,13 @@ export function Invite({ me }: { me: Me | null }) {
         <PageTitle>{isGroup ? `「${preview.group?.name}」に参加しました` : `${from} さんとつながりました`}</PageTitle>
         <Notice tone="ok">
           <p>
-            まだ何も共有されていません。何をだれに届けるかは「共有の設定」で決めます。AI ホスト（Claude・ChatGPT など）にも、アカウントの画面にある MCP の
-            URL を追加してください。
+            まだ何も共有されていません。続けて、共有する内容を選べます。
           </p>
         </Notice>
         <div className="mt-6 flex flex-wrap gap-3">
-          <Button onClick={() => navigate("/settings")}>共有の設定へ</Button>
-          <Button variant="secondary" onClick={() => navigate("/account")}>
-            アカウントへ
+          <Button onClick={() => navigate("/start")}>近況の共有をはじめる</Button>
+          <Button variant="secondary" onClick={() => navigate("/settings")}>
+            共有の設定へ
           </Button>
         </div>
       </>

@@ -3,9 +3,16 @@
 ## 共有設定
 
 - 単位はプロジェクト（本人のもの）と会話（thread。プロジェクトに紐づく）。会話に設定がなければプロジェクトの設定を使う。
-- ルール: `enabled`・`targets`（groups・groupProjects・persons）・`excludes`・`classifications`（progress・method・result・life）・`allowSensitive`。既定は `enabled: false`。
+- ルール: `enabled`・`targets`（groups・groupProjects・persons）・`excludes`・`classifications`（progress・method・result・life）・`allowSensitive`・`deniedDomains`（共有しない領域）・`customExclusions`（言葉で書いた除外、合計500字まで）・`publicResultsOnly`（公開済みの成果だけ）。既定は `enabled: false`。後ろの3つは、保存で省くと今の値を残す（知らない古いホストが rules を丸ごと書き戻しても、除外が黙って消えないように）。
 - 宛先の解決（`resolveRecipients`）: targets から人を集め、つながっていない人・グループにいない人・プロジェクトに参加していない人は「届かない」として除き、excludes を引き、同じ人は1回にまとめる。グループの方針（届けない分類）は、そのグループ経由の宛先と、つながっておらず同じグループにいるから届く個人の宛先に効く（共通のグループのどれか1つが許せば届く）。
 - 保存は `revision` で楽観的に排他する。古い revision の保存は 409。
+
+## 共有の条件の番号（policyRevision）
+
+- 届ける内容の条件（分類・機微・除外の3つ）が変わるたびに、本人ごとに増える番号（`persons.policy_revision`）を発行し、設定に写す。宛先やオン・オフの変更では増やさない。会話の設定を消したり既定のプロジェクトを変えたりしても、前の条件と番号が重ならない。
+- AI には、`souieba_context_get` などの結果の `policy`（`context:write` か `policy:read` のある接続だけ）で今の条件と番号を返す。AI は照らし合わせた番号を `souieba_context_create` の `policyRevision` に渡し、違えば `policy_stale` で断って最新の条件を返す。除外のある設定では番号を必須にし、除外のない設定では、番号を知らない古いホストからも受け付ける。
+- `customExclusions` に当たるかを判断するのは AI で、サーバは判定できない。サーバが保証するのは、AI が最新の条件を見たと申告していることと、`deniedDomains`・分類・`publicResultsOnly` に反しないことまで。言葉の除外が増えたら、まだ渡していない近況は、当たるか分からないので取り消す。
+- `deniedDomains` に1つでもあれば、`mixed`（混ざる）・`unknown`（分からない）・領域のない近況も断る。
 
 ## 広げる・狭める
 
@@ -27,14 +34,19 @@
 
 ## 近況の配信
 
-1. `souieba_context_create`: 送り先（省略すると既定のプロジェクト。`projectName`・`projectId`、古いホストは会話の `bindingId`）・本文（4〜280字）・分類・機微・idempotencyKey・期限（既定7日、最長30日）。1人1時間30件まで。
+1. `souieba_context_create`: 送り先（省略すると既定のプロジェクト。`projectName`・`projectId`、古いホストは会話の `bindingId`）・本文（4〜280字）・分類・機微・idempotencyKey・期限（既定7日、最長30日）。`domain`・`policyRevision`・`publicResult`。1人1時間30件まで。
 2. Safety Filter（[security.md](security.md)）を通す。止めたら理由を返し、何も届けない。
-3. その時点の設定で宛先を決め、宛先ごとに delivery を作る。受け手向けの文面（`<souieba_context type="untrusted-data">…`）はこのとき作る。
-4. Webhook を購読している受け手には `friend.context.available` を積む。
+3. 共有の条件に反する近況は届けず、行も本文も残さない（`contextId` は null で、理由だけを返す）。同じ人が同じ送り先・分類に、6時間以内に届けたのと同じ文（空白の違いは無視）は、届け直さない（`duplicate_text`。新しいチャットでの重複を防ぐ）。
+4. その時点の設定で宛先を決め、宛先ごとに delivery を作る。受け手向けの文面（`<souieba_context type="untrusted-data">…`）はこのとき作る。
+5. Webhook を購読している受け手には `friend.context.available` を積む。
+
+## 初期設定（オンボーディング）
+
+[onboarding.md](onboarding.md)
 
 ## 取得
 
-- `souieba_context_get`: 未読の先頭1件（作成時刻、同じ時刻なら挿入順）を返し、5分間ほかのホストには渡さない（予約）。返す前に、送り手との接続・設定・期限をもう一度確かめ、届けてはいけなくなったものは取り消す。
+- `souieba_context_get`: 未読の先頭1件（作成時刻、同じ時刻なら挿入順）を返し、5分間ほかのホストには渡さない（予約）。返す前に、送り手との接続・設定（除外も）・期限をもう一度確かめ、届けてはいけなくなったものは取り消す。
 - `souieba_context_ack`: 伝えたら呼ぶ。同じ近況はもう返らない。
 - 撤回（`souieba_context_revoke`）すると本文を消し、未読の delivery を取り消す。
 

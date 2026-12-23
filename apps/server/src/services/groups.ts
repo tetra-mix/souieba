@@ -15,7 +15,7 @@ import { checkName, describeReasons } from "./safety.ts";
 
 const MAX_GROUPS_PER_PERSON = 50;
 
-function validName(raw: string, what: string): string {
+export function validName(raw: string, what: string): string {
   const r = checkName(raw, 60);
   if (!r.ok) throw badRequest("invalid_name", `${what}に使えないものが含まれています（${describeReasons(r.reasons)}）`);
   return r.text;
