@@ -318,6 +318,20 @@ describe("OAuth と Remote MCP", () => {
     const call = await host.rpc("tools/call", { name: "souieba_context_get", arguments: {}, _meta: meta() });
     expect(call.body.result.structuredContent.ok).toBe(true);
 
+    // 一覧と resources/read には、キャッシュの目安（ttlMs・cacheScope）が必須。欠けると ChatGPT は設定画面を開けない
+    const cacheable: [string, object?][] = [
+      ["tools/list"],
+      ["prompts/list"],
+      ["resources/list"],
+      ["resources/templates/list"],
+      ["resources/read", { uri: "ui://souieba/settings.html" }],
+      ["resources/read", { uri: "skill://souieba/setup/SKILL.md" }],
+    ];
+    for (const [method, params] of cacheable) {
+      const r = await host.rpc(method, { ...params, _meta: meta() });
+      expect(r.body.result, method).toMatchObject({ resultType: "complete", ttlMs: expect.any(Number), cacheScope: expect.stringMatching(/^(public|private)$/) });
+    }
+
     // _meta が足りない・知らない版は 400
     const bad = await host.rpc("server/discover", { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } });
     expect([bad.status, bad.body.error.code]).toEqual([400, -32602]);
