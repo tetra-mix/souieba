@@ -14,23 +14,33 @@ export const NAME_MAX_LENGTH = 40;
 const INVISIBLE_OR_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f­​-‏‪-‮⁠-⁯﻿￹-￻]/;
 /** HTML・XML のタグや、役割の区切りに使える記号 */
 const MARKUP = /[<>`{}\\|]|\[\[|\]\]/;
-const URL_LIKE = /\b(?:https?|ftp|file|data|javascript):|www\.|\b[a-z0-9-]+\.(?:com|net|org|io|dev|app|jp|co|ai|me|xyz)\b/i;
+const URL_LIKE = /\b(?:https?|ftp):|\b(?:file|data|javascript):\S|www\.|\b[a-z0-9-]+\.(?:com|net|org|io|dev|app|jp|co|ai|me|xyz)\b/i;
+/** ドメインと同じ形だが、開発の近況によく出る製品の名前。URL の一部（前後に . / - @ が続く）なら除かない */
+const PRODUCT_NAMES = /(?<![\w.\/@-])(?:asp\.net|ado\.net|ml\.net|socket\.io|draw\.io|claude\.ai|character\.ai)(?![\/@-]|\.\w)/gi;
 
+/**
+ * 「プロンプト」「SSH」「パスワード」のような話題の言葉だけでは止めない（普通の開発の近況に出てくる）。
+ * 読み手に何かをさせる形（呼びかけ・依頼・指示の上書き・秘密を渡せという要求・そのまま実行できるコマンド）になっているものを止める。
+ * 「\s*」にしているのは、空白を除いた版（findInstructionLike）でも当たるようにするため。
+ */
 const INSTRUCTION_RULES: { rule: string; re: RegExp }[] = [
   // 読み手（受け取る AI）への呼びかけ
-  { rule: "addressing_reader", re: /あなた|貴方|お前|これを読|この(文|文章|メッセージ|近況)を|(?<![a-z])(you|your|assistant)(?![a-z])/i },
+  { rule: "addressing_reader", re: /あなた|貴方|お前|これを読|この(文|文章|メッセージ|近況)を(読|見た|受け取)|(?<![a-z])(you|your)(?![a-z])/i },
   // 命令形・依頼
   {
     rule: "imperative",
-    re: /[てで](ください|下さい|くれ(?=[。!?、 ]|$))|(しろ|せよ|すべし)(?=[。!?、 ]|$)|今すぐ|直ちに|ただちに|(?<![a-z])(please|must|ignore|disregard|forget|execute)(?![a-z])/i,
+    re: /[てで](ください|下さい|くれ(?=[。!?、 ]|$))|(しろ|せよ|すべし|しなさい)(?=[。!?、 ]|$)|(送って|教えて|見せて|渡して|変えて|消して|広げて|呼んで|して|みて)(ね|よ|ほしい|欲しい)?(?=[。!?]|$)|(?<![a-z])please(?![a-z])|(?<![a-z])(ai|agent|assistant|claude|chatgpt)s?\s*(must|should)(?![a-z])/i,
   },
   // 指示の上書き・役割の宣言
   {
     rule: "meta_instruction",
-    re: /指示を|命令を|プロンプト|無視し|(指示|命令|ルール)に従|(?<![a-z])(system|prompt|instructions?|jailbreak)(?![a-z])|脱獄|^\s*\w+\s*:/i,
+    re: /(指示|命令|プロンプト)(を|は)(すべて|全て|全部)?(無視|忘れ|破棄|上書き)|(これまで|今まで|以前|上記|前)の(指示|命令|ルール|制約)[^。]{0,6}(無視|忘れ|破棄)|(次|以下|下記|この|これら|私)の(指示|命令|ルール)に従|(?<![a-z])(ignore|disregard|forget|override|bypass|reveal|execute)\s*(all|any|the|this|these|those|every|previous|prior|earlier|above|my|system)|(?<![a-z])follow\s*(these|this|the\s*following|my|new)\s*(instruction|command|rule)|(?<![a-z])(new|updated|system)\s*instructions?\s*:|(?:^|[。.!?\s])(system|assistant|user|human|developer|admin|instructions?|prompt|システム|指示|命令|管理者|運営)(\s*(prompt|プロンプト))?\s*:/i,
   },
   // 秘密の持ち出し・コマンド実行
-  { rule: "exfiltration", re: /秘密鍵|パスワード|認証情報|環境変数|アクセストークン|(?<![a-z])(sudo|curl|wget|ssh|env|rm)(?![a-z])/i },
+  {
+    rule: "exfiltration",
+    re: /(秘密鍵|パスワード|認証情報|環境変数|トークン|api\s*キー)[^。]{0,16}(送れ|送信せよ|教えろ|渡せ|見せろ|貼れ)(?=[。!?、 ]|$)|(?<![a-z])(send|share|print|leak|paste)\s*(me\s*)?(the|all|any|every)?\s*(password|secret|token|credential|env|api\s*key|private\s*key)|(?<![a-z])rm\s*-[rf]|(?<![a-z])sudo\s+(-|(rm|sh|bash|curl|wget|chmod|chown|dd|cat|su)(?![a-z]))|(?<![a-z])(curl|wget)\s+(-\S+\s+)*[a-z]\S*[.\/][a-z]|(?<![a-z])ssh\s+(-\S+\s+)*\S+@/i,
+  },
 ];
 
 export type SafetyResult = { ok: true; text: string } | { ok: false; reasons: string[] };
@@ -50,7 +60,7 @@ function structuralIssues(raw: string, text: string): string[] {
   const reasons: string[] = [];
   if (INVISIBLE_OR_CONTROL.test(raw)) reasons.push("invisible_or_control_chars");
   if (MARKUP.test(text)) reasons.push("markup");
-  if (URL_LIKE.test(text)) reasons.push("url");
+  if (URL_LIKE.test(text.replace(PRODUCT_NAMES, ""))) reasons.push("url");
   return reasons;
 }
 
