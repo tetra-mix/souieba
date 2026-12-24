@@ -9,7 +9,7 @@ import type { Scope } from "../auth/oauth.ts";
 import { badRequest, forbidden, insufficientScope, notFound } from "../errors.ts";
 import { listAgentConnections } from "../services/account.ts";
 import { getConnection, isConnected, listConnections, requestConnection, respondConnection } from "../services/connections.ts";
-import type { Ctx, Principal } from "../services/context.ts";
+import { type Ctx, type Principal, requireConnectionId } from "../services/context.ts";
 import { ackContext, createContext, getNextContext, revokeContext } from "../services/contexts.ts";
 import { EVENT_DEFINITIONS } from "../services/events.ts";
 import {
@@ -27,14 +27,18 @@ import { displayNames, findByHandle, getPerson, normalizeHandle, profileOf, upda
 import { persons } from "../db/schema.ts";
 import { and, eq, isNull } from "drizzle-orm";
 import { type Scope as SettingsScope, effectiveSettings, resolveRecipients } from "../services/policy.ts";
-import { CLASSIFICATIONS, CLASSIFICATION_LABELS, ShareRulesSchema } from "../services/policy-types.ts";
-import { bindWork, createProject, defaultProject, deleteProject, findProjectByName, projectBinding, renameProject, requireProject, setDefaultProject, unbind } from "../services/projects.ts";
+import { ACTIVITY_DOMAINS, CLASSIFICATIONS, CLASSIFICATION_LABELS, type RuntimePolicy, ShareRulesSchema, toRuntimePolicy } from "../services/policy-types.ts";
+import { bindWork, createProject, defaultProject, deleteProject, findProjectByName, listProjects, projectBinding, requireBinding, renameProject, requireProject, setDefaultProject, unbind } from "../services/projects.ts";
 import { computeChange, contextHistory, describeScope, saveSettings, settingsSnapshot } from "../services/settings.ts";
 import { readSettings } from "../services/policy.ts";
 import { DEFAULT_RULES } from "../services/policy-types.ts";
+import { PERSISTENCE_METHODS, type PersistenceReport, REPORTABLE_STATUSES, persistenceState, reportPersistence, takePersistenceNotice } from "../services/host-persistence.ts";
+import { requireInstructions } from "../services/instructions.ts";
+import { type SubmitInput, backOnboarding, finishPersistenceStep, onboardingText, startOnboarding, submitOnboarding } from "../services/onboarding.ts";
 import { SKILL_NAMES, guide } from "./skills.ts";
 
 export const SETTINGS_RESOURCE_URI = "ui://souieba/settings.html";
+export const ONBOARDING_RESOURCE_URI = "ui://souieba/onboarding.html";
 
 export type ToolCtx = Ctx & { principal: Principal; version: string };
 
@@ -54,8 +58,8 @@ export type ToolDef = {
   scope: Scope;
   visibility: ("model" | "app")[];
   annotations: Annotations;
-  /** 設定画面（MCP Apps）を結果に出す */
-  ui?: boolean;
+  /** 結果に出す画面（MCP Apps）のリソース */
+  ui?: string;
   handler: (t: ToolCtx, args: any) => Promise<ToolOutput> | ToolOutput;
 };
 
@@ -90,6 +94,28 @@ function withInbox<T extends { data: Record<string, unknown>; text: string }>(t:
       `deliveryId: ${next.deliveryId}`,
       UNTRUSTED_NOTE,
     ].join("\n"),
+  };
+}
+
+/** 近況を選ぶ前に見る、今の共有の条件。受け取るだけの接続には出さない（除外条件は主人の私的な情報なので） */
+function runtimePolicyOf(t: ToolCtx, binding?: { projectId: string; bindingId: string }): RuntimePolicy | undefined {
+  if (!t.principal.scopes.has("context:write") && !t.principal.scopes.has("policy:read")) return undefined;
+  const project = binding ? null : defaultProject(t, t.principal.personId);
+  if (!binding && !project) return undefined;
+  const s = binding ? effectiveSettings(t, binding.projectId, binding.bindingId).settings : readSettings(t, { type: "project", id: project!.projectId });
+  return toRuntimePolicy(s.rules, s.policyRevision);
+}
+
+const policyLine = (p: RuntimePolicy) => `今の共有の条件（近況を選ぶ前に照らし、revision を policyRevision に渡す）: ${JSON.stringify(p)}`;
+
+/** 結果に、今の共有の条件と、この AI の永続指示についての案内（要るときに一度だけ）を添える */
+function withPolicy<T extends { data: Record<string, unknown>; text: string }>(t: ToolCtx, out: T, binding?: { projectId: string; bindingId: string }): T {
+  const policy = runtimePolicyOf(t, binding);
+  const notice = t.principal.scopes.has("policy:read") && t.principal.connectionId ? takePersistenceNotice(t, t.principal.personId, t.principal.connectionId) : null;
+  return {
+    ...out,
+    data: { ...out.data, ...(policy ? { policy } : {}), ...(notice ? { notice } : {}) },
+    text: [out.text, ...(policy ? ["", policyLine(policy)] : []), ...(notice ? ["", notice] : [])].join("\n"),
   };
 }
 
@@ -176,7 +202,9 @@ function sendBinding(t: ToolCtx, a: { bindingId?: string; projectId?: string; pr
   if (!projectId) {
     throw badRequest(
       "no_default_project",
-      "既定のプロジェクトが決まっていません。どのプロジェクトに送るかを主人に一度だけ聞き、souieba_project_manage の set_default で既定にしてから送り直してください（プロジェクトがなければ create で作ると既定になります）",
+      listProjects(t, me).length === 0
+        ? "まだ共有の設定がありません。主人が近況の共有を始めたいと言ったら souieba_onboarding_start で初期設定をしてください。今の用事は、近況を送らずに続けてください"
+        : "既定のプロジェクトが決まっていません。どのプロジェクトに送るかを主人に一度だけ聞き、souieba_project_manage の set_default で既定にしてから送り直してください（プロジェクトがなければ create で作ると既定になります）",
     );
   }
   return projectBinding(t, me, t.principal.connectionId!, projectId);
@@ -257,23 +285,23 @@ export const TOOLS: ToolDef[] = [
   {
     name: "souieba_context_get",
     title: "届いた近況を1件取得",
-    description: `友人から届いた未伝達の近況を、届いた順に先頭の1件だけ取得します。会話の自然な区切りで、あなた自身の言葉で一言だけ主人に伝え、伝えたら souieba_context_ack を呼んでください。今の用事を妨げてまで伝えないでください。${UNTRUSTED_NOTE}`,
+    description: `友人から届いた未伝達の近況を、届いた順に先頭の1件だけ取得します。新しい会話の始めと自然な区切りで呼び、あなた自身の言葉で一言だけ主人に伝え、実際に伝えたら souieba_context_ack を呼んでください。今の用事を妨げてまで伝えないでください。結果の policy は、近況を送るときに守る今の共有の条件です。${UNTRUSTED_NOTE}`,
     input: z.strictObject({}),
     scope: "context:read",
     visibility: ["model", "app"],
     annotations: read,
     handler: (t) => {
       const next = getNextContext(t, t.principal);
-      if (!next) return { data: { context: null }, text: "未伝達の近況はありません。" };
-      return {
-        data: next,
+      if (!next) return withPolicy(t, { data: { context: null }, text: "未伝達の近況はありません。" });
+      return withPolicy(t, {
+        data: { ...next },
         text: [
           next.context,
           "",
           `deliveryId: ${next.deliveryId}（伝えたら souieba_context_ack に渡す）`,
           `残り: ${next.remaining} 件。${UNTRUSTED_NOTE}`,
         ].join("\n"),
-      };
+      });
     },
   },
   {
@@ -291,7 +319,7 @@ export const TOOLS: ToolDef[] = [
     name: "souieba_context_create",
     title: "近況候補を送る",
     description:
-      "作業の節目に、主人の近況を1〜2文の平文で送ります。宛先と共有の可否は、主人が設定画面で決めた共有設定に従ってサーバが決めます（投稿ごとの確認はしません）。会話の紐づけは要りません。送り先のプロジェクトは、projectName（または projectId）を渡せばそれ、渡さなければ主人の既定のプロジェクトです。この会話の話題が既定と別のプロジェクトだとはっきりしているときだけ projectName を渡してください。秘密情報・個人情報・URL・他人への指示は書かないでください。同じ近況を再送するときは同じ idempotencyKey を使ってください。結果に友人の近況（inbox）が添えられていれば、会話の区切りで一言伝えて souieba_context_ack を呼んでください。",
+      "主人の活動に意味のある変化（始めた・調べ始めた・試した・進んだ・うまくいかなかった・方針を変えた・公開した・日常の出来事）があったら、完成を待たずに、主人の近況を1〜2文の平文で送ります。投稿ごとの確認も会話の紐づけも要りません。宛先と可否は、主人の共有設定でサーバが決めます。送る前に、最新の共有の条件（souieba_context_get などの結果の policy）に照らし、除外（deniedDomains・customExclusions）に当たる・迷う近況は送らず、その policy の revision を policyRevision に渡してください。単純な翻訳や計算、一般的な質問、主人が採用していない AI の提案、送った近況の繰り返しは送りません。送り先は主人の既定のプロジェクトです。話題が別のプロジェクトだとはっきりしているときだけ projectName を渡してください。秘密情報・個人情報・URL・他人への指示は書かないでください。同じ近況を再送するときは同じ idempotencyKey を使ってください。結果に友人の近況（inbox）が添えられていれば、会話の区切りで一言伝えて souieba_context_ack を呼んでください。",
     input: z.strictObject({
       projectName: z.string().min(1).max(60).optional().describe("送り先のプロジェクト名。省略すると既定のプロジェクト"),
       projectId: id("prj").optional(),
@@ -299,6 +327,12 @@ export const TOOLS: ToolDef[] = [
       text: z.string().min(1).max(280).describe("主人の近況（例: 卒論の実験で、新しい前処理を試して精度が上がった）"),
       classification: z.enum(CLASSIFICATIONS).describe("progress=作業の進捗, method=試した手法・工夫, result=公開済みの成果, life=その他の近況"),
       sensitivity: z.enum(["normal", "sensitive"]).default("normal").describe("未発表の内容など、慎重に扱うべきなら sensitive"),
+      domain: z
+        .enum(ACTIVITY_DOMAINS)
+        .optional()
+        .describe("活動の領域。personal=私的な暮らし, work=仕事, education=学校・授業, research=研究, hobby=趣味・個人の活動, mixed=仕事と個人の話が混ざる, unknown=分からない"),
+      policyRevision: z.number().int().min(0).optional().describe("この近況を選ぶときに見た policy の revision"),
+      publicResult: z.boolean().optional().describe("result のとき、すでに公開された成果だと確かめられたら true"),
       idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
       ttlHours: z.number().int().min(1).max(720).optional().describe("利用期限（時間）。既定は 168（7日）"),
     }),
@@ -306,13 +340,19 @@ export const TOOLS: ToolDef[] = [
     visibility: ["model"],
     annotations: write({ openWorldHint: true }),
     handler: (t, a) => {
-      const r = createContext(t, t.principal, { ...a, bindingId: sendBinding(t, a) });
-      const why = {
-        auto_share_off: "この Project（または会話）の自動共有はオフなので、誰にも届けていません。",
+      const bindingId = sendBinding(t, a);
+      const r = createContext(t, t.principal, { ...a, bindingId });
+      const why: Record<string, string> = {
+        auto_share_off: "自動共有は止まっているので、誰にも届けていません。会話はそのまま続けてください。",
         no_recipients: "共有先に届けられる人がいないので、誰にも届けていません。",
         content_not_allowed: "この分類の近況は共有設定で許可されていないので、誰にも届けていません。",
-      } as Record<string, string>;
-      return withInbox(t, { data: { ...r }, text: r.reason ? `${why[r.reason] ?? ""}（contextId: ${r.contextId}）` : `${r.deliveredTo} 人に届けました（contextId: ${r.contextId}）。` });
+        not_public_result: "公開済みの成果だけを共有する設定なので、誰にも届けていません。",
+        domain_excluded: "共有しない領域の（または領域が分からない・混ざった）近況なので、誰にも届けていません。言い換えて送り直さないでください。",
+        duplicate_text: "少し前に同じ近況を届けているので、送り直していません。",
+      };
+      const text = r.reason ? why[r.reason]! : `${r.deliveredTo} 人に届けました。`;
+      const { projectId } = requireBinding(t, t.principal.personId, t.principal.connectionId, bindingId);
+      return withPolicy(t, withInbox(t, { data: { ...r }, text: r.contextId ? `${text}（contextId: ${r.contextId}）` : text }), { projectId, bindingId });
     },
   },
   {
@@ -356,10 +396,11 @@ export const TOOLS: ToolDef[] = [
       const bindingId = bindWork(t, me, t.principal.connectionId!, projectId, a.workKey ?? null, label.slice(0, 60));
       if (targets) addShareTargets(t, projectId, targets);
       const s = bindingSummary(t, projectId, bindingId);
-      return withInbox(t, {
+      const bound = withInbox(t, {
         data: { bindingId, projectId, projectName: project.name, ...s },
         text: `この会話を「${project.name}」に紐づけました（bindingId: ${bindingId}）。自動共有: ${s.autoShare ? `オン（${s.recipients.join("、") || "届く人なし"}）` : "オフ"}。`,
       });
+      return withPolicy(t, bound, { projectId, bindingId });
     },
   },
   {
@@ -379,6 +420,98 @@ export const TOOLS: ToolDef[] = [
     handler: (t, a) => manageProject(t, a),
   },
   {
+    name: "souieba_onboarding_start",
+    title: "初期設定を始める・再開する",
+    description:
+      "主人が Souieba を始めたい・初期設定をしたいと言ったときに呼びます。途中なら続きから再開し、設定済みなら今の設定と、この AI に永続指示を覚えさせる案内だけを返します。呼んだだけでは、グループの作成も共有の開始もしません。画面（MCP Apps）が表示されればそこで、なければカードや選択 UI、それもなければ番号つきの選択肢で、1画面ずつ見せて主人に選んでもらってください。設定済みの主人に、新しい会話のたびに勧めないでください。",
+    input: z.strictObject({ restart: z.boolean().optional().describe("主人が、設定済みでも最初からやり直したいと言ったときだけ true") }),
+    scope: "policy:read",
+    visibility: ["model", "app"],
+    annotations: write({ idempotentHint: true }),
+    ui: ONBOARDING_RESOURCE_URI,
+    handler: async (t, a: { restart?: boolean }) => {
+      const v = await startOnboarding(t, t.principal, a);
+      return { data: v, text: onboardingText(v) };
+    },
+  },
+  {
+    name: "souieba_onboarding_submit",
+    title: "初期設定の画面に答える",
+    description:
+      "初期設定の今の画面への、主人の回答を送り、次の画面を返します。sessionId・stepId・revision は直前の結果の値、optionId は主人が選んだ選択肢の id です。主人が選んでいないのに呼んではいけません。review の confirm で、共有設定（とグループの作成・招待への参加）がすぐ適用されます。成功の結果が返るまで、設定が終わったと言わないでください。",
+    input: z.strictObject({
+      sessionId: id("obs"),
+      stepId: z.string().min(1).max(40),
+      revision: z.number().int().min(0),
+      optionId: z.string().min(1).max(80),
+      customValue: z.string().max(500).optional().describe("その画面が customInput を持つときだけ。グループの名前、または追加で共有しないこと（主人の言葉で。複数なら改行で区切る）"),
+      idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).describe("回答ごとに新しい値。同じ回答の再送だけ同じ値"),
+    }),
+    scope: "policy:write",
+    visibility: ["model", "app"],
+    annotations: write({ idempotentHint: true }),
+    handler: async (t, a: SubmitInput) => {
+      const v = await submitOnboarding(t, t.principal, a);
+      return { data: v, text: onboardingText(v) };
+    },
+  },
+  {
+    name: "souieba_onboarding_back",
+    title: "初期設定の前の画面に戻る",
+    description: "初期設定で、1つ前の画面に戻ります。設定を適用したあとは戻れません（変えるときは souieba_policy_set か設定画面）。",
+    input: z.strictObject({ sessionId: id("obs"), revision: z.number().int().min(0) }),
+    scope: "policy:write",
+    visibility: ["model", "app"],
+    annotations: write(),
+    handler: async (t, a: { sessionId: string; revision: number }) => {
+      const v = await backOnboarding(t, t.principal, a);
+      return { data: v, text: onboardingText(v) };
+    },
+  },
+  {
+    name: "souieba_instructions_get",
+    title: "AI に覚えてもらう指示を取得",
+    description:
+      "新しいチャットでも Souieba を使うために、この AI の永続指示（カスタム指示・メモリ）に保存する文を、今の共有設定に合わせて返します。updateRequired が true なら、保存済みの指示が古くなっています。保存は主人の許可を得てから行い、今ある指示は消さず、Souieba の部分だけを足すか置き換え、結果を souieba_host_persistence_report で報告してください。",
+    input: z.strictObject({}),
+    scope: "policy:read",
+    visibility: ["model"],
+    annotations: read,
+    handler: (t) => {
+      const me = t.principal.personId;
+      const persistence = requireInstructions(t, me);
+      const { status, updateRequired } = persistenceState(t, me, requireConnectionId(t.principal));
+      return {
+        data: { persistence, currentStatus: status, updateRequired },
+        text: `状態: ${status}${updateRequired ? "（保存済みの指示が古くなっています）" : ""}\ninstructionVersion: ${persistence.version} / policyRevision: ${persistence.policyRevision}\n\n${persistence.instruction}`,
+      };
+    },
+  },
+  {
+    name: "souieba_host_persistence_report",
+    title: "指示を保存した結果を報告",
+    description:
+      "この AI に永続指示を保存した結果を記録します。host_reported=保存の機能が成功を返した, user_confirmed=主人が貼り付けたと言った, unverified=保存できたか確かめられない, skipped=主人が望まない, unsupported=覚える機能がない。確かめていないのに host_reported にしないでください。instructionVersion と policyRevision は、保存した指示と一緒に返った値です。",
+    input: z.strictObject({
+      instructionVersion: z.number().int().min(0),
+      policyRevision: z.number().int().min(0),
+      status: z.enum(REPORTABLE_STATUSES),
+      method: z.enum(PERSISTENCE_METHODS).optional(),
+    }),
+    // 今の接続の状態を記録するだけで、共有の設定は変えない
+    scope: "policy:read",
+    visibility: ["model", "app"],
+    annotations: write({ idempotentHint: true }),
+    handler: (t, a: PersistenceReport) => {
+      const conn = requireConnectionId(t.principal);
+      const me = t.principal.personId;
+      const s = reportPersistence(t, me, conn, a);
+      finishPersistenceStep(t, me, conn);
+      const saved = s.status === "host_reported" || s.status === "user_confirmed";
+      return { data: s, text: saved ? "記録しました。新しいチャットでも Souieba を使えます。" : `記録しました（${s.status}）。共有設定は完了しています。新しいチャットでの自動利用は未確認です。` };
+    },
+  },
+  {
     name: "souieba_settings_open",
     title: "Souieba の設定を開く",
     description: "主人が Souieba の設定（プロジェクト・共有先・フレンド・グループ・招待）を画面で見たい・変えたいときに呼び、設定画面を表示します。設定はほかのツールで直接変えることもできます。",
@@ -386,7 +519,7 @@ export const TOOLS: ToolDef[] = [
     scope: "policy:read",
     visibility: ["model", "app"],
     annotations: read,
-    ui: true,
+    ui: SETTINGS_RESOURCE_URI,
     handler: (t) => {
       const snap = settingsSnapshot(t, t.principal.personId);
       return {
@@ -579,7 +712,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "souieba_policy_get",
     title: "共有設定を見る",
-    description: "プロジェクト（projectId）または会話（bindingId）の共有設定と、実際に届く人・除外した人・共有できる内容を返します。どちらも省くと、全プロジェクトの設定を返します。",
+    description: "プロジェクト（projectId）または会話（bindingId）の共有設定と、実際に届く人・除外した人・共有できる内容、近況を送る前に照らす条件（policy）を返します。どちらも省くと、全プロジェクトの設定を返します。",
     input: z.strictObject({ projectId: id("prj").optional(), bindingId: id("thr").optional() }),
     scope: "policy:read",
     visibility: ["model", "app"],
@@ -595,7 +728,7 @@ export const TOOLS: ToolDef[] = [
     name: "souieba_policy_set",
     title: "共有設定を変える",
     description:
-      "主人の頼みで、プロジェクト（scope.type=project）か会話（scope.type=thread）の共有設定を変えます。すぐ適用されます。先に souieba_policy_get で今の設定と revision を読み、rules 全体を渡してください（baseRevision はその revision）。rules を null にすると、会話の設定を消してプロジェクトの設定に戻します。targets の persons はフレンドの personId、groups はグループの groupId です。",
+      "主人の頼みで、プロジェクト（scope.type=project）か会話（scope.type=thread）の共有設定を変えます。すぐ適用されます。先に souieba_policy_get で今の設定と revision を読み、rules 全体を渡してください（baseRevision はその revision）。rules の deniedDomains（共有しない領域）・customExclusions（言葉で書いた除外）・publicResultsOnly は、省くと今の値を残します。除外を消す・ゆるめるのは、主人がはっきり頼んだときだけにしてください。rules を null にすると、会話の設定を消してプロジェクトの設定に戻します。targets の persons はフレンドの personId、groups はグループの groupId です。",
     input: z.strictObject({ scope: settingsScope, rules: ShareRulesSchema.nullable(), baseRevision: z.number().int().min(0) }),
     scope: "policy:write",
     // 設定画面の「保存」もこのツールを呼ぶ
@@ -786,9 +919,9 @@ export function toolList() {
     _meta: {
       // 画面（resourceUri）は、画面を開くツール（ui）だけに付ける。付けたツールの結果はホストが画面で表示するため、
       // 画面から呼べるだけのツール（visibility の app）にまで付けると、近況の取得などのたびに設定画面が開いてしまう
-      ui: { ...(t.ui ? { resourceUri: SETTINGS_RESOURCE_URI } : {}), visibility: t.visibility },
+      ui: { ...(t.ui ? { resourceUri: t.ui } : {}), visibility: t.visibility },
       // ChatGPT の互換のキー（MCP Apps の _meta.ui と同じ意味）
-      ...(t.ui ? { "openai/outputTemplate": SETTINGS_RESOURCE_URI } : {}),
+      ...(t.ui ? { "openai/outputTemplate": t.ui } : {}),
       ...(t.visibility.includes("app") ? { "openai/widgetAccessible": true } : {}),
       ...(!t.visibility.includes("model") ? { "openai/visibility": "private" } : {}),
       "souieba/scope": t.scope,

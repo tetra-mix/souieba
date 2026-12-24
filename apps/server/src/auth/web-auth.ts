@@ -178,15 +178,16 @@ export async function verifyRegistration(
   let personId: string;
   if (flow.purpose === "signup") {
     checkRegistrationOpen(ctx);
-    if (inviteRequired(ctx) && (!flow.inviteId || !isInviteUsable(ctx, flow.inviteId))) {
+    const inviteId = flow.inviteId && isInviteUsable(ctx, flow.inviteId) ? flow.inviteId : null;
+    if (inviteRequired(ctx) && !inviteId) {
       throw forbidden("招待リンクが使えなくなりました。招待した人に新しいリンクを頼んでください");
     }
     const raw = input.displayName?.trim() ? input.displayName : DEFAULT_DISPLAY_NAME;
     const name = checkName(raw);
     if (!name.ok) throw badRequest("invalid_display_name", "表示名を確かめてください");
     // WebAuthn の userID に使った ID でアカウントを作る
-    // 招待が要るときは、登録で招待を1回分使う（招待を受け入れずに登録だけを繰り返せないように）
-    personId = createAccount(ctx, name.text, flow.accountId, flow.inviteId && inviteRequired(ctx) ? flow.inviteId : null).personId;
+    // 招待リンクからの登録では、招待を1回分使う（受け入れずに登録だけを繰り返せないように）。どの招待から来たかは初期設定でも使う
+    personId = createAccount(ctx, name.text, flow.accountId, inviteId).personId;
   } else {
     const account = activeAccount(ctx, accountId);
     const person = account ? personOfAccount(ctx, accountId) : undefined;

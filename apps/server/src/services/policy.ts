@@ -6,8 +6,8 @@
  *  3. 分類・機微かどうかを設定と照合し、グループ共通の方針で禁じた分類はそのグループの経路から除く
  *  4. Safety Filter（safety.ts。呼び出し側で本文に適用）
  */
-import { and, eq } from "drizzle-orm";
-import { shareSettings, shareSettingsHistory } from "../db/schema.ts";
+import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { deliveries, persons, shareSettings, shareSettingsHistory, sharedContexts } from "../db/schema.ts";
 import { newId } from "../lib/crypto.ts";
 import { conflict } from "../errors.ts";
 import { audit } from "./audit.ts";
@@ -15,12 +15,12 @@ import { isBlocked, isConnected } from "./connections.ts";
 import type { Ctx } from "./context.ts";
 import { deniedClassifications, membership, receivingMemberIds, sharedGroupIds, sharesActiveGroup } from "./groups.ts";
 import { getPerson } from "./persons.ts";
-import { type Classification, DEFAULT_RULES, type ShareRules, normalizeRules } from "./policy-types.ts";
+import { type Classification, type Content, DEFAULT_RULES, type ShareRules, normalizeRules, refusalReason } from "./policy-types.ts";
 import { requireBinding, requireProject } from "./projects.ts";
 
 export type Scope = { type: "project"; id: string } | { type: "thread"; id: string };
 
-export type StoredSettings = { rules: ShareRules; revision: number; saved: boolean };
+export type StoredSettings = { rules: ShareRules; revision: number; policyRevision: number; saved: boolean };
 
 export function readSettings(ctx: Ctx, scope: Scope): StoredSettings {
   const row = ctx.db
@@ -28,7 +28,9 @@ export function readSettings(ctx: Ctx, scope: Scope): StoredSettings {
     .from(shareSettings)
     .where(and(eq(shareSettings.scopeType, scope.type), eq(shareSettings.scopeId, scope.id)))
     .get();
-  return row ? { rules: JSON.parse(row.rules) as ShareRules, revision: row.revision, saved: true } : { rules: DEFAULT_RULES, revision: 0, saved: false };
+  return row
+    ? { rules: JSON.parse(row.rules) as ShareRules, revision: row.revision, policyRevision: row.policyRevision, saved: true }
+    : { rules: DEFAULT_RULES, revision: 0, policyRevision: 0, saved: false };
 }
 
 /** スコープが本人のものか確かめ、スレッドならその Project も返す */
@@ -67,14 +69,10 @@ export function resolveRecipients(
   ctx: Ctx,
   owner: string,
   rules: ShareRules,
-  content?: { classification: Classification; sensitivity: "normal" | "sensitive" },
+  content?: Content,
 ): Resolution {
   const out: Resolution = { recipients: new Map(), excluded: new Set(), unreachable: [] };
-  if (content) {
-    if (!rules.enabled) return out;
-    if (!rules.classifications.includes(content.classification)) return out;
-    if (content.sensitivity === "sensitive" && !rules.allowSensitive) return out;
-  }
+  if (content && refusalReason(rules, content)) return out;
   const add = (pid: string, via: Via) => {
     if (pid === owner) return;
     const list = out.recipients.get(pid) ?? [];
@@ -122,6 +120,8 @@ export type SettingsDiff = {
   addedClassifications: Classification[];
   enabling: boolean;
   allowingSensitive: boolean;
+  /** 除外（領域・言葉の条件・公開済みの成果だけ）をゆるめたか */
+  relaxingExclusions: boolean;
 };
 
 /**
@@ -145,8 +145,13 @@ export function diffSettings(ctx: Ctx, owner: string, before: ShareRules, after:
   const enabling = a.enabled && !b.enabled;
   const allowingSensitive = a.enabled && a.allowSensitive && (!b.enabled || !b.allowSensitive);
   // 除外を外すのも広げる操作（excludes が減って届く人が増えれば addedRecipients に出る）
-  const expands = enabling || addedRecipients.length > 0 || addedTargets.length > 0 || addedClassifications.length > 0 || allowingSensitive;
-  return { expands, addedRecipients, removedRecipients, addedTargets, addedClassifications, enabling, allowingSensitive };
+  const kept = <T,>(xs: T[] | undefined, ys: T[] | undefined) => (xs ?? []).every((x) => ys?.includes(x));
+  const relaxingExclusions =
+    a.enabled &&
+    b.enabled &&
+    (!kept(b.deniedDomains, a.deniedDomains) || !kept(b.customExclusions, a.customExclusions) || (!!b.publicResultsOnly && !a.publicResultsOnly));
+  const expands = relaxingExclusions || enabling || addedRecipients.length > 0 || addedTargets.length > 0 || addedClassifications.length > 0 || allowingSensitive;
+  return { expands, addedRecipients, removedRecipients, addedTargets, addedClassifications, enabling, allowingSensitive, relaxingExclusions };
 }
 
 /** 比べる相手（今その範囲に適用されている設定） */
@@ -155,6 +160,37 @@ export function currentRulesFor(ctx: Ctx, me: string, scope: Scope): { rules: Sh
   if (own.saved || scope.type === "project") return { rules: own.rules, revision: own.revision };
   const { projectId } = requireScope(ctx, me, scope);
   return { rules: readSettings(ctx, { type: "project", id: projectId }).rules, revision: 0 };
+}
+
+/** 共有の条件（AI が近況を選ぶときに見るもの）だけを比べる。宛先やオン・オフの変更では、条件の番号を変えない */
+const conditions = (r: ShareRules) => JSON.stringify([r.classifications, r.allowSensitive, r.deniedDomains ?? [], r.customExclusions ?? [], r.publicResultsOnly ?? false]);
+
+/** 共有の条件の、次の番号。人ごとに増え続け、戻らない */
+function nextPolicyRevision(ctx: Ctx, me: string): number {
+  return ctx.db.update(persons).set({ policyRevision: sql`${persons.policyRevision} + 1` }).where(eq(persons.id, me)).returning({ v: persons.policyRevision }).all()[0]!.v;
+}
+
+/**
+ * 言葉の除外条件が増えたら、その範囲から送ってまだ渡していない近況を取り消す。
+ * サーバは文の意味を判定できず、前の条件で送られた近況が新しい除外に当たるかを確かめられないため（分類・領域の除外は取得のときに確かめ直す）
+ */
+function dropUndeliveredIfExcluded(ctx: Ctx, me: string, scope: Scope, before: ShareRules, after: ShareRules) {
+  if ((after.customExclusions ?? []).every((x) => before.customExclusions?.includes(x))) return;
+  const ownSettings = ctx.db.select({ id: shareSettings.scopeId }).from(shareSettings).where(eq(shareSettings.scopeType, "thread"));
+  const contexts = ctx.db
+    .select({ id: sharedContexts.id })
+    .from(sharedContexts)
+    .where(
+      and(
+        eq(sharedContexts.ownerId, me),
+        scope.type === "thread" ? eq(sharedContexts.bindingId, scope.id) : and(eq(sharedContexts.projectId, scope.id), notInArray(sharedContexts.bindingId, ownSettings)),
+      ),
+    );
+  ctx.db
+    .update(deliveries)
+    .set({ status: "skipped", renderedBody: null, reservedUntil: null, reservedBy: null })
+    .where(and(eq(deliveries.status, "pending"), inArray(deliveries.contextId, contexts)))
+    .run();
 }
 
 /**
@@ -171,18 +207,21 @@ export function writeSettings(ctx: Ctx, me: string, scope: Scope, rules: ShareRu
       throw conflict("revision_conflict", "設定が他の画面で変更されました。最新の設定を読み込んでからやり直してください", { revision: cur.revision });
     }
     const revision = cur.revision + 1;
+    const before = currentRulesFor(ctx, me, scope).rules;
+    const policyRevision = cur.saved && conditions(cur.rules) === conditions(norm) ? cur.policyRevision : nextPolicyRevision(ctx, me);
     if (cur.saved) {
       ctx.db
         .update(shareSettings)
-        .set({ rules: JSON.stringify(norm), revision, updatedAt: now })
+        .set({ rules: JSON.stringify(norm), revision, policyRevision, updatedAt: now })
         .where(and(eq(shareSettings.scopeType, scope.type), eq(shareSettings.scopeId, scope.id)))
         .run();
     } else {
       ctx.db
         .insert(shareSettings)
-        .values({ id: newId("set"), ownerId: me, scopeType: scope.type, scopeId: scope.id, rules: JSON.stringify(norm), revision, updatedAt: now })
+        .values({ id: newId("set"), ownerId: me, scopeType: scope.type, scopeId: scope.id, rules: JSON.stringify(norm), revision, policyRevision, updatedAt: now })
         .run();
     }
+    dropUndeliveredIfExcluded(ctx, me, scope, before, norm);
     ctx.db
       .insert(shareSettingsHistory)
       .values({ id: newId("shh"), ownerId: me, scopeType: scope.type, scopeId: scope.id, rules: JSON.stringify(norm), revision, createdAt: now })
@@ -194,7 +233,10 @@ export function writeSettings(ctx: Ctx, me: string, scope: Scope, rules: ShareRu
 
 /** スレッドの設定を消して、Project の設定に戻す（狭める・広げるの判定は呼び出し側） */
 export function clearThreadSettings(ctx: Ctx, me: string, bindingId: string) {
-  requireBinding(ctx, me, null, bindingId);
+  const { projectId } = requireBinding(ctx, me, null, bindingId);
+  const scope: Scope = { type: "thread", id: bindingId };
+  const before = readSettings(ctx, scope).rules;
   ctx.db.delete(shareSettings).where(and(eq(shareSettings.scopeType, "thread"), eq(shareSettings.scopeId, bindingId))).run();
+  dropUndeliveredIfExcluded(ctx, me, scope, before, readSettings(ctx, { type: "project", id: projectId }).rules);
   audit(ctx, { actorId: me, action: "policy.clear_thread", target: `thread:${bindingId}` });
 }

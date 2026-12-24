@@ -34,11 +34,21 @@ function countOpen(ctx: Ctx, me: string): number {
   );
 }
 
-export async function createInvite(
-  ctx: Ctx,
-  me: string,
-  opts: { kind: "connection" } | { kind: "group"; groupId: string; maxUses: number; inviteeId?: string },
-) {
+type InviteOptions = { kind: "connection" } | { kind: "group"; groupId: string; maxUses: number; inviteeId?: string };
+export type InviteSecret = { code: string; codeHash: string };
+
+/** 招待コードとそのハッシュ。ハッシュの計算は非同期なので、招待を入れるトランザクションの前に作っておく */
+export async function newInviteSecret(): Promise<InviteSecret> {
+  const code = newSecret("inv", 24);
+  return { code, codeHash: await sha256(code) };
+}
+
+export async function createInvite(ctx: Ctx, me: string, opts: InviteOptions) {
+  return insertInvite(ctx, me, opts, await newInviteSecret());
+}
+
+/** 招待を作る（同期。ほかの書き込みと同じトランザクションに入れられる） */
+export function insertInvite(ctx: Ctx, me: string, opts: InviteOptions, { code, codeHash }: InviteSecret) {
   if (countOpen(ctx, me) >= MAX_OPEN_INVITES) throw badRequest("limit_reached", "有効な招待が多すぎます。使わない招待を取り消してください");
   let groupId: string | null = null;
   let maxUses = 1;
@@ -58,14 +68,13 @@ export async function createInvite(
       maxUses = 1;
     }
   }
-  const code = newSecret("inv", 24);
   const id = newId("ivt");
   const expiresAt = isoAfter(ctx.now, INVITE_TTL_MS);
   ctx.db
     .insert(invites)
     .values({
       id,
-      codeHash: await sha256(code),
+      codeHash,
       inviterId: me,
       kind: opts.kind,
       groupId,
@@ -126,6 +135,20 @@ export async function acceptInvite(ctx: Ctx, me: string, code: string) {
   const { row } = await findUsable(ctx, code, { signupBy: me });
   if (row.inviterId === me) throw badRequest("own_invite", "自分の招待は受け入れられません");
   if (row.inviteeId && row.inviteeId !== me) throw notFound("招待");
+  return acceptInviteRow(ctx, me, row);
+}
+
+/** 登録に使った招待のうち、まだ受け入れていないもの。使えなくなっていれば undefined */
+export function pendingSignupInvite(ctx: Ctx, me: string) {
+  const id = signupInviteOf(ctx, me);
+  const row = id ? ctx.db.select().from(invites).where(eq(invites.id, id)).get() : undefined;
+  if (!row || row.revokedAt || row.expiresAt <= ctx.now.toISOString() || row.inviterId === me || !getPerson(ctx, row.inviterId)) return undefined;
+  if (row.kind === "connection") return isConnected(ctx, me, row.inviterId) || isBlocked(ctx, me, row.inviterId) ? undefined : row;
+  if (!row.groupId || !activeGroup(ctx, row.groupId) || membership(ctx, row.groupId, me)) return undefined;
+  return isAdminRole(membership(ctx, row.groupId, row.inviterId)?.role) ? row : undefined;
+}
+
+export function acceptInviteRow(ctx: Ctx, me: string, row: typeof invites.$inferSelect) {
   return ctx.db.transaction(() => {
     const person = getPerson(ctx, me)!;
     if (signupInviteOf(ctx, me) === row.id) {

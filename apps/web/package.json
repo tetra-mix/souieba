@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p tsconfig.json && vite build && vite build -c vite.mcp-app.config.ts",
+    "build": "tsc -p tsconfig.json && vite build && vite build -c vite.mcp-app.config.ts --mode settings && vite build -c vite.mcp-app.config.ts --mode onboarding",
     "preview": "vite preview"
   },
   "dependencies": {

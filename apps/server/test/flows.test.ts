@@ -307,6 +307,12 @@ describe("OAuth と Remote MCP", () => {
     // セッションなしで、要求ごとの _meta だけで使える
     const list = await host.rpc("skills/list", { _meta: meta() }, { "mcp-session-id": "" });
     expect(list.body.result.skills[0].uri).toBe("skill://souieba/setup/SKILL.md");
+    // 初期設定の最後に、新しい会話でも続くようルールをホストのカスタム指示・メモリに残すよう促す（主人の了承を得てから）
+    const setup = (await host.rpc("resources/read", { uri: "skill://souieba/setup/SKILL.md", _meta: meta() })).body.result.contents[0].text as string;
+    expect(setup).toContain("ルールの保存");
+    expect(setup).toContain("souieba_instructions_get");
+    expect(setup).toContain("souieba_onboarding_start");
+    expect(setup).toContain("主人に聞かずに保存してはいけません");
     expect(list.headers.get("mcp-session-id")).toBeNull();
     const tools = await host.rpc("tools/list", { _meta: meta() });
     expect(tools.body.result.resultType).toBe("complete");
@@ -356,14 +362,16 @@ describe("OAuth と Remote MCP", () => {
     const list = await host.rpc("tools/list");
     const app = list.body.result.tools.find((t: any) => t.name === "souieba_app_snapshot");
     expect(app._meta.ui.visibility).toEqual(["app"]);
-    // 画面を出すのは settings_open だけ。近況の取得などの結果で設定画面が開かないように
+    // 画面を出すのは、設定画面と初期設定を開くツールだけ。近況の取得などの結果で画面が開かないように
     const withUi = list.body.result.tools.filter((t: any) => t._meta.ui.resourceUri).map((t: any) => t.name);
-    expect(withUi).toEqual(["souieba_settings_open"]);
+    expect(withUi).toEqual(["souieba_onboarding_start", "souieba_settings_open"]);
     // ChatGPT の互換のキー
     const open = list.body.result.tools.find((t: any) => t.name === "souieba_settings_open");
     expect(open._meta["openai/outputTemplate"]).toBe("ui://souieba/settings.html");
     expect(app._meta["openai/widgetAccessible"]).toBe(true);
-    expect(list.body.result.tools.filter((t: any) => t._meta["openai/outputTemplate"]).map((t: any) => t.name)).toEqual(["souieba_settings_open"]);
+    expect(list.body.result.tools.filter((t: any) => t._meta["openai/outputTemplate"]).map((t: any) => t.name)).toEqual(withUi);
+    const onboarding = await host.rpc("resources/read", { uri: "ui://souieba/onboarding.html" });
+    expect(onboarding.body.result.contents[0]).toMatchObject({ uri: "ui://souieba/onboarding.html", text: expect.stringContaining("onboarding") });
     const res = await host.rpc("resources/read", { uri: "ui://souieba/settings.html" });
     expect(res.body.result.contents[0].mimeType).toBe("text/html;profile=mcp-app");
     expect(res.body.result.contents[0]._meta["openai/widgetCSP"]).toEqual({ connect_domains: [], resource_domains: [] });
@@ -448,8 +456,9 @@ describe("共有と配信", () => {
   it("会話の紐づけなしで、既定のプロジェクト（か projectName）に送れる。新しい会話（別の接続）でも同じ", async () => {
     const h = harness();
     const { a, b, hostA, hostB } = await pair(h);
+    let n = 0;
     const send = (host: typeof hostA, extra: object = {}) =>
-      host.tool("souieba_context_create", { text: "前処理を変えたら精度が上がった", classification: "progress", idempotencyKey: key(), ...extra });
+      host.tool("souieba_context_create", { text: `前処理を変えたら精度が上がった（${++n} 回目）`, classification: "progress", idempotencyKey: key(), ...extra });
     // プロジェクトがなければ、どこに送るかを聞くよう返す
     const none = await send(hostA);
     expect([none.ok, none.error.code]).toEqual([false, "no_default_project"]);

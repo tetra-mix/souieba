@@ -11,7 +11,10 @@ export function Home({ me, registration }: { me: Me | null; registration: "open"
           <div className="flex flex-col gap-4">
             <p className="m-0">{me.displayName} さんとしてログインしています。</p>
             <div className="flex flex-wrap gap-3">
-              <Button onClick={() => navigate("/settings")}>共有の設定</Button>
+              <Button onClick={() => navigate("/start")}>近況の共有をはじめる</Button>
+              <Button variant="secondary" onClick={() => navigate("/settings")}>
+                共有の設定
+              </Button>
               <Button variant="secondary" onClick={() => navigate("/account")}>
                 アカウント
               </Button>

@@ -43,6 +43,13 @@
       "when": 1798043513503,
       "tag": "0005_default_project",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798047224536,
+      "tag": "0006_onboarding",
+      "breakpoints": true
     }
   ]
 }

@@ -70,7 +70,7 @@ export type AppDeps = {
   /** 外への HTTP（Webhook・Client ID Metadata Document）。テストで差し替える */
   fetcher?: Fetcher;
   /** MCP Apps の設定画面（1ファイルの HTML）。Workers では Static Assets から読む */
-  loadSettingsHtml: () => Promise<string>;
+  loadUiHtml: McpDeps["loadUiHtml"];
   /** Webhook の送信待ちができたときに起こす（Durable Object の alarm） */
   wakeOutbox?: (at: Date) => void;
   /** X-Forwarded-For を信頼するか（Workers では使わない） */
@@ -90,7 +90,7 @@ export function createApp(deps: AppDeps) {
   const toolLog = (line: Record<string, unknown>) => {
     if (line.level !== "info" || config.logLevel === "debug" || config.logLevel === "info") log(line);
   };
-  const mcpDeps: McpDeps = { version: VERSION, box, fetcher, loadSettingsHtml: deps.loadSettingsHtml, log: toolLog };
+  const mcpDeps: McpDeps = { version: VERSION, box, fetcher, loadUiHtml: deps.loadUiHtml, log: toolLog };
   const fetchFn = ((input: RequestInfo | URL, init?: RequestInit) => fetcher(new Request(input, init))) as typeof fetch;
 
   // Durable Object の中の制限（メモリ上）。入口（worker.ts）でも IP ごとに数える

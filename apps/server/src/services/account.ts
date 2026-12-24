@@ -13,10 +13,13 @@ import {
   deliveries,
   groupMembers,
   groups,
+  hostPersistence,
   invites,
   oauthClients,
   oauthCodes,
   oauthTokens,
+  onboardingOperations,
+  onboardingSessions,
   passkeys,
   pendingActions,
   persons,
@@ -69,7 +72,7 @@ export function createAccount(ctx: Ctx, rawName: string, accountId = newId("acc"
   ctx.db.transaction(() => {
     if (signupInviteId && !consumeInvite(ctx, signupInviteId)) throw gone("invite_expired", "招待リンクが使えなくなりました。招待した人に新しいリンクを頼んでください");
     ctx.db.insert(accounts).values({ id: accountId, signupInviteId, createdAt: now }).run();
-    ctx.db.insert(persons).values({ id: personId, accountId, displayName, handle: newHandle(ctx), createdAt: now }).run();
+    ctx.db.insert(persons).values({ id: personId, accountId, displayName, handle: newHandle(ctx), improvementOptIn: false, createdAt: now }).run();
   });
   audit(ctx, { actorId: personId, action: "account.create", target: accountId });
   return { accountId, personId };
@@ -106,6 +109,9 @@ export function revokeAgentConnection(ctx: Ctx, accountId: string, personId: str
     ctx.db.update(agentConnections).set({ revokedAt: now }).where(eq(agentConnections.id, connectionId)).run();
     ctx.db.update(oauthTokens).set({ revokedAt: now }).where(and(eq(oauthTokens.connectionId, connectionId), isNull(oauthTokens.revokedAt))).run();
     stopSubscriptionsForConnection(ctx, connectionId);
+    // つなぎ直したときに、前に保存したという報告を引き継がない
+    ctx.db.delete(hostPersistence).where(eq(hostPersistence.connectionId, connectionId)).run();
+    deleteOnboarding(ctx, personId, connectionId);
     // 取り消す前に出した、まだ使っていない認可コードも使えなくする
     ctx.db.delete(oauthCodes).where(and(eq(oauthCodes.accountId, accountId), eq(oauthCodes.clientId, c.clientId))).run();
     const ids = ctx.db
@@ -120,6 +126,13 @@ export function revokeAgentConnection(ctx: Ctx, accountId: string, personId: str
     }
   });
   audit(ctx, { actorId: personId, action: "agent_connection.revoke", target: connectionId });
+}
+
+/** 初期設定の途中の状態を消す（connectionId を省くと、その人のすべて） */
+function deleteOnboarding(ctx: Ctx, personId: string, connectionId?: string) {
+  const mine = and(eq(onboardingSessions.personId, personId), connectionId ? eq(onboardingSessions.connectionId, connectionId) : undefined);
+  ctx.db.delete(onboardingOperations).where(inArray(onboardingOperations.sessionId, ctx.db.select({ id: onboardingSessions.id }).from(onboardingSessions).where(mine))).run();
+  ctx.db.delete(onboardingSessions).where(mine).run();
 }
 
 /**
@@ -159,6 +172,7 @@ export function exportAccount(ctx: Ctx, accountId: string, personId: string) {
     person: { personId, displayName: person?.displayName, createdAt: person?.createdAt },
     passkeys: ctx.db.select({ name: passkeys.name, createdAt: passkeys.createdAt, lastUsedAt: passkeys.lastUsedAt }).from(passkeys).where(eq(passkeys.accountId, accountId)).all(),
     agentConnections: listAgentConnections(ctx, accountId),
+    hostPersistence: ctx.db.select().from(hostPersistence).where(eq(hostPersistence.personId, personId)).all(),
     connections: listConnections(ctx, personId),
     groups: listMyGroups(ctx, personId),
     projects: projectList,
@@ -194,6 +208,8 @@ export function deleteAccount(ctx: Ctx, accountId: string, personId: string) {
     ctx.db.delete(pendingActions).where(eq(pendingActions.personId, personId)).run();
     ctx.db.update(subscriptions).set({ status: "stopped", updatedAt: now }).where(eq(subscriptions.personId, personId)).run();
     deleteImprovementDataOf(ctx, personId);
+    deleteOnboarding(ctx, personId);
+    ctx.db.delete(hostPersistence).where(eq(hostPersistence.personId, personId)).run();
     endAgentSessions(ctx, accountId);
     ctx.db.update(agentConnections).set({ revokedAt: now }).where(and(eq(agentConnections.accountId, accountId), isNull(agentConnections.revokedAt))).run();
     ctx.db.delete(passkeys).where(eq(passkeys.accountId, accountId)).run();
