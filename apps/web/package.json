@@ -16,13 +16,13 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.3.1",
-    "preact": "^10.29.8",
+    "preact": "^11.3.0",
     "tailwindcss": "^4.3.5",
-    "typescript": "^5.9",
-    "vite": "^8.4.1",
+    "typescript": "^7.1",
+    "vite": "^8.4.4",
     "vite-plugin-singlefile": "^2.3.4"
   }
 }
