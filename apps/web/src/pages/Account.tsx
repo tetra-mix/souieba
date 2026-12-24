@@ -281,7 +281,7 @@ function ImprovementCard({ me, reload }: { me: Me; reload: () => Promise<void> }
           }
         }}
         label="改善に協力する"
-        description={`オンの間に送った近況は、本文と共有の結果を Souieba の改善のための記録に残し、運営者が読むことがあります。記録は ${retentionDays} 日で自動で消えます。オフにすると、それ以降の近況は記録しません。`}
+        description={`オンの間に送った近況は、共有の結果と、だれかに届けた近況の本文を Souieba の改善のための記録に残し、運営者が読むことがあります。記録は ${retentionDays} 日で自動で消えます。オフにすると、それ以降の近況は記録しません。`}
       />
       <p className="mt-3 mb-4 text-sm text-muted">いま残っている記録: {records} 件</p>
       <ErrorNotice error={error} />

@@ -1,12 +1,19 @@
 /** 設定画面が使うツールの入出力（apps/server/src/mcp/tools.ts と同じ形） */
 export type Classification = "progress" | "method" | "result" | "life";
 
+/** 共有しない領域に選べるもの（mixed・unknown は、どれかを選ぶとサーバが自動で止める） */
+export type ActivityDomain = "personal" | "work" | "education" | "research" | "hobby";
+
 export type ShareRules = {
   enabled: boolean;
   targets: { groups: string[]; persons: string[] };
   excludes: string[];
   classifications: Classification[];
   allowSensitive: boolean;
+  /** ここから下は、ないときは除外なし。保存で省くと今の値が残るので、消すときは空を渡す */
+  deniedDomains?: ActivityDomain[];
+  customExclusions?: string[];
+  publicResultsOnly?: boolean;
 };
 
 export type SettingsScope = { type: "project" | "thread"; id: string };
@@ -70,6 +77,7 @@ export type Snapshot = {
     expiresAt: string;
   }[];
   classifications: { classification: Classification; label: string }[];
+  domains: { domain: ActivityDomain; label: string }[];
 };
 
 export type Preview = {

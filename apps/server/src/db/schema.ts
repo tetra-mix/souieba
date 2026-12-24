@@ -10,7 +10,7 @@ import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "driz
 /** OAuth・Passkey でログインする主体。メールアドレスなどの連絡先は持たない（Passkey だけで登録・ログインする） */
 export const accounts = sqliteTable("accounts", {
   id: text().primaryKey(),
-  /** 招待制で登録に使った招待。登録で1回分を使い、その招待の受け入れでは数えない（1回だけ） */
+  /** 登録に使った招待。登録で1回分を使い、その招待の受け入れでは数えない（1回だけ） */
   signupInviteId: text("signup_invite_id"),
   createdAt: text("created_at").notNull(),
   deletedAt: text("deleted_at"),
@@ -30,10 +30,12 @@ export const persons = sqliteTable("persons", {
   discoverable: integer({ mode: "boolean" }).notNull().default(true),
   /** フレンド申請を受ける相手。everyone（全員）・groups（同じグループのメンバーだけ）・nobody（受けない） */
   friendRequests: text("friend_requests", { enum: ["everyone", "groups", "nobody"] }).notNull().default("everyone"),
-  /** 「改善に協力する」。オンの間に作った近況は、本文ごと分析用の記録（analysis_records）に残す。Beta の間は最初からオン */
+  /** 「改善に協力する」。オンの間に届けた近況は、本文ごと分析用の記録（analysis_records）に残す。新しく登録した人はオフで始まる（createAccount） */
   improvementOptIn: integer("improvement_opt_in", { mode: "boolean" }).notNull().default(true),
   /** 近況の送り先を指定しないときに使うプロジェクト。新しい会話でも、紐づけなしで送れるようにする */
   defaultProjectId: text("default_project_id"),
+  /** 共有の条件（内容・除外）を変えるたびに増える番号の発行元。共有設定ごとの share_settings.policy_revision に写す */
+  policyRevision: integer("policy_revision").notNull().default(0),
   createdAt: text("created_at").notNull(),
   deletedAt: text("deleted_at"),
 });
@@ -279,6 +281,11 @@ export const shareSettings = sqliteTable(
     scopeId: text("scope_id").notNull(),
     rules: text().notNull(),
     revision: integer().notNull(),
+    /**
+     * 共有の条件（内容・除外）が変わったときの番号。人ごとに単調に増える番号（persons.policy_revision）から取るので、
+     * 会話の設定を消した・既定のプロジェクトを変えたときも、前の条件の番号と重ならない
+     */
+    policyRevision: integer("policy_revision").notNull().default(0),
     updatedAt: text("updated_at").notNull(),
   },
   (t) => [uniqueIndex("share_settings_scope").on(t.scopeType, t.scopeId)],
@@ -311,6 +318,10 @@ export const sharedContexts = sqliteTable(
     body: text(),
     classification: text().notNull(),
     sensitivity: text({ enum: ["normal", "sensitive"] }).notNull(),
+    /** 活動の領域（policy-types.ts の ACTIVITY_DOMAINS）。渡さないホストもあるので null を許す */
+    domain: text(),
+    /** 送り手の AI が「公開済みの成果」と確かめた近況か */
+    publicResult: integer("public_result", { mode: "boolean" }).notNull().default(false),
     status: text({ enum: ["active", "held", "revoked", "deleted"] }).notNull(),
     idempotencyKey: text("idempotency_key").notNull(),
     revision: integer().notNull(),
@@ -355,6 +366,58 @@ export const pendingActions = sqliteTable(
   },
   (t) => [index("pending_actions_person").on(t.personId, t.status)],
 );
+
+// ---- 初期設定と、AI ホストの永続指示 ----
+
+/** 初期設定の途中の状態。人と AI ホストの接続ごとに持ち、別のチャットからも続きを再開できる。24時間で消える */
+export const onboardingSessions = sqliteTable(
+  "onboarding_sessions",
+  {
+    id: text().primaryKey(),
+    personId: text("person_id").notNull(),
+    /** AI ホストとの接続。Web の画面からは "web" */
+    connectionId: text("connection_id").notNull(),
+    flow: text().notNull(),
+    step: text().notNull(),
+    /** 選んだ結果だけ（JSON）。会話の内容は入れない */
+    answers: text().notNull().default("{}"),
+    revision: integer().notNull().default(0),
+    status: text({ enum: ["in_progress", "sharing_configured", "completed"] }).notNull(),
+    /** 適用した結果（JSON）。招待リンクは SOUIEBA_SECRET_KEY で暗号化して入れる */
+    result: text(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    expiresAt: text("expires_at").notNull(),
+  },
+  (t) => [index("onboarding_owner").on(t.personId, t.connectionId, t.status)],
+);
+
+/** 初期設定の回答の再送を見分ける記録。同じキーの再送では、もう一度適用しない */
+export const onboardingOperations = sqliteTable(
+  "onboarding_operations",
+  {
+    sessionId: text("session_id").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    requestHash: text("request_hash").notNull(),
+    resultingRevision: integer("resulting_revision").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.sessionId, t.idempotencyKey] })],
+);
+
+/** 新しいチャットでも Souieba を使うための指示を、その AI ホストに保存したか。接続ごとに持つ（自己申告で、中身は確かめられない） */
+export const hostPersistence = sqliteTable("host_persistence", {
+  connectionId: text("connection_id").primaryKey(),
+  personId: text("person_id").notNull(),
+  status: text({ enum: ["pending", "host_reported", "user_confirmed", "unverified", "skipped", "unsupported"] }).notNull(),
+  method: text({ enum: ["persistent_instructions", "memory", "manual_copy"] }),
+  /** 保存した指示の版と、そのときの共有の条件の番号 */
+  instructionVersion: integer("instruction_version"),
+  policyRevision: integer("policy_revision"),
+  /** 主人に聞くよう AI に案内した指示（版:条件の番号）。同じ案内を会話のたびに繰り返さない */
+  noticedFor: text("noticed_for"),
+  updatedAt: text("updated_at").notNull(),
+});
 
 // ---- MCP Events（Webhook） ----
 

@@ -3,9 +3,10 @@
 ## 構成
 
 - React 19 + Tailwind CSS v4 + Base UI（ヘッドレス）。Vite でビルドし、Workers Static Assets で配る。React はブラウザで動き、認証・認可・保存はすべてサーバの `/api/*` で行う。
-- 画面: `/`・`/signup`・`/login`・`/invite`（コードは `#` の後ろ）・`/oauth/authorize`（同意）・`/account`・`/settings`。
+- 画面: `/`・`/signup`・`/login`・`/invite`（コードは `#` の後ろ）・`/oauth/authorize`（同意）・`/start`（初期設定）・`/account`・`/settings`。
 - 共有の設定（`src/settings/`、入口は `SettingsApp.tsx`。タブごとに `ProjectsPanel`・`FriendsPanel`・`GroupsPanel`・`HistoryPanel`、編集は `ScopeEditor`）は Web と MCP Apps で同じ部品を使い、サーバとのやりとりだけを切り替える（Web は `/api/app/call`、MCP Apps はホスト経由の `tools/call`）。
-- MCP Apps 用は `vite-plugin-singlefile` で JS・CSS を埋め込んだ1つの HTML にする（`dist/mcp-app/settings.html`）。
+- 初期設定（`src/onboarding/`、入口は `OnboardingApp.tsx`）も Web（`/start`）と MCP Apps で同じ部品を使う。質問・選択肢・今どこかはサーバが返すので、画面は受け取った1画面を出して答えを送るだけ（[onboarding.md](onboarding.md)）。
+- MCP Apps 用は `vite-plugin-singlefile` で JS・CSS を埋め込んだ1つの HTML にする（`dist/mcp-app/settings.html`・`onboarding.html`。1つずつ `--mode` で分けてビルドする）。
 
 ## デザイン
 

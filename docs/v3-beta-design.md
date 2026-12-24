@@ -19,6 +19,7 @@
 | 版 | 日付 | 変更 |
 |---|---|---|
 | 0.6 | 2026-12-08 | 初版（DOCX） |
+| 0.11 | 2026-12-24 | 初期設定（オンボーディング）と、AI の永続指示の生成・保存状態の管理を足す。共有設定に、共有しない領域・言葉の除外・公開済みの成果だけ・条件の番号（policyRevision）を足す。近況は節目だけでなく、意味のある変化があったら完成を待たずに送る。「改善に協力する」は新しい登録ではオフにする。細部は [design/onboarding.md](design/onboarding.md)・[design/sharing.md](design/sharing.md)（8 章） |
 | 0.10 | 2026-12-09 | いろいろな AI ホストからつながるよう、OAuth・HTTP・MCP の実装の違いを吸収する（ChatGPT の Client ID Metadata Document、client_secret を求める DCR、アプリ独自のスキームの戻り先、CORS、バッチ、SSE だけのホスト、2024-11-05）。ツールのスキーマを OpenAI・Gemini 系でも通る形にし、Skill を Prompts と souieba_guide ツールでも出す（8・10・16 章） |
 | 0.9 | 2026-12-08 | フレンドとグループを Discord 型にする（ユーザー名での申請と承認、グループ＝サーバー・ロール・ミュート・フレンドへの直接招待。チャンネルはいったん入れたが、グループだけで足りるとしてやめた）。確認待ちをやめ、主人に頼まれた AI が共有範囲を広げる変更もすぐ適用できるようにする。設定をほぼすべて AI のツールから行えるようにする（Passkey・ホストの接続・アカウント削除は Web だけ）。Skill を friends・groups に分ける。MCP Events を extensions で名乗る（2・4・6・7・8・10・11・12・16・17） |
 | 0.8 | 2026-12-08 | 使い方の案内を instructions・ツールの説明・Skill の3層に分け、Skill をやりたいことごとの5つ（setup・share・news・invite・review）にする（4.2・8.2）。Claude Code（2.1.337）が MCP の Skill を読み込むことを確認 |
@@ -219,6 +220,10 @@ v2はHooksで発言のたびに近況を確かめていたが、v3のRemote MCP�
 | souieba_context_history | 送った近況の履歴 | policy:read | — |
 | souieba_project_bind | 会話をProjectに紐づけ。shareToでフレンド・グループへ流す | project:bind（shareToはpolicy:writeも） | すぐ |
 | souieba_project_manage | Projectの作成・名前の変更・削除・紐づけの解除 | policy:write | すぐ |
+| souieba_onboarding_start | 初期設定を始める・再開する | policy:read | — |
+| souieba_onboarding_submit / souieba_onboarding_back | 初期設定の画面に答える・1つ戻る | policy:write（グループの作成・招待への参加は connections:write も） | 確認の画面で確定したとき |
+| souieba_instructions_get | AIの永続指示に保存する文を取得 | policy:read | — |
+| souieba_host_persistence_report | 指示を保存した結果を接続ごとに記録 | policy:read | — |
 | souieba_settings_open | MCP Appsの設定を表示 | policy:read | — |
 | souieba_policy_get | Policy参照 | policy:read | — |
 | souieba_policy_set | Policy変更（0.8までのpolicy_proposeを置き換え） | policy:write | すぐ |
@@ -267,7 +272,7 @@ v2 はCLIを中心に、Skill 1つ（細部は `souieba skill get` で取る）�
 
 | Skill | 使う時 | 中身 |
 |---|---|---|
-| setup | はじめて使う・つないだばかり | 表示名、プロジェクトの紐づけ、共有先の設定、友だちの招待の順の案内 |
+| setup | はじめて使う・つないだばかり | 初期設定の画面の進め方と、AIの永続指示の保存 |
 | share | 近況を送る前・迷ったとき | 送るタイミング、書き方、書いてはいけないこと、分類の選び方。良い例・悪い例は `references/examples.md` に分け、迷ったときだけ読ませる |
 | news | 「友だちの近況ある？」 | 確かめて伝える口調、ack、1度に伝える件数 |
 | friends | フレンドを探す・申請・承認・ブロック | ユーザー名での申請、未登録の人への招待リンク、見つかり方の設定 |

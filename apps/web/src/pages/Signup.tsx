@@ -53,7 +53,7 @@ export function Signup({ registration }: { registration: "open" | "invite" | "cl
           </p>
           <Notice title="Souieba の改善への協力（Beta）">
             <p>
-              Beta の間は、送った近況を本文ごと改善のための記録に残し、運営者が読むことがあります（90日で消えます）。アカウントの画面の「改善に協力する」で、いつでもオフにできます。
+              はじめはオフです。アカウントの画面で「改善に協力する」をオンにすると、届けた近況を本文ごと改善のための記録に残し、運営者が読むことがあります（90日で消えます）。
             </p>
           </Notice>
           <ErrorNotice error={error} />
@@ -68,7 +68,7 @@ export function Signup({ registration }: { registration: "open" | "invite" | "cl
               setError(null);
               try {
                 await signupWithPasskey({ inviteCode });
-                navigate(takeNext(inviteCode ? "/invite" : "/account"), true);
+                navigate(takeNext(inviteCode ? "/invite" : "/start"), true);
               } catch (e) {
                 setError(e);
               } finally {

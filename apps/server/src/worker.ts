@@ -12,6 +12,7 @@ import { type DB, createDb, migrate } from "./db/index.ts";
 import { clientIp, edgeGuard, isAuthPath, isDynamicPath } from "./edge.ts";
 import { SecretBox, newId } from "./lib/crypto.ts";
 import { rateLimitKey } from "./net.ts";
+import type { UiPage } from "./mcp/server.ts";
 import { runRetention } from "./retention.ts";
 import { processOutbox } from "./services/events.ts";
 
@@ -31,8 +32,8 @@ export type WorkerEnv = {
 const INSTANCE_NAME = "v3";
 
 // 拡張子なしで取る。Static Assets の既定（html_handling = auto-trailing-slash）は .html 付きを 307 で
-// 拡張子なしへ転送し、ASSETS.fetch はその転送を追わないため、.html 付きだと設定画面を読めない
-const SETTINGS_HTML_PATH = "/mcp-app/settings";
+// 拡張子なしへ転送し、ASSETS.fetch はその転送を追わないため、.html 付きだと画面を読めない
+const UI_HTML_PATH: Record<UiPage, string> = { settings: "/mcp-app/settings", onboarding: "/mcp-app/onboarding" };
 
 function workerConfig(env: WorkerEnv): Config {
   const vars: Record<string, string> = {};
@@ -45,7 +46,7 @@ export class SouiebaInstance extends DurableObject<WorkerEnv> {
   private readonly db: DB;
   private readonly config: Config;
   private readonly app: ReturnType<typeof createApp>;
-  private settingsHtml: Promise<string> | null = null;
+  private readonly uiHtml = new Map<UiPage, Promise<string>>();
 
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
@@ -57,20 +58,23 @@ export class SouiebaInstance extends DurableObject<WorkerEnv> {
       db: this.db,
       config: this.config,
       remoteAddr: (c) => clientIp(c.req.raw),
-      loadSettingsHtml: () => this.loadSettingsHtml(),
+      loadUiHtml: (page) => this.loadUiHtml(page),
       wakeOutbox: (at) => this.wake(at),
     });
   }
 
-  private loadSettingsHtml(): Promise<string> {
-    this.settingsHtml ??= this.env.ASSETS.fetch(new Request(`${this.config.publicUrl}${SETTINGS_HTML_PATH}`)).then(async (res) => {
+  private loadUiHtml(page: UiPage): Promise<string> {
+    const cached = this.uiHtml.get(page);
+    if (cached) return cached;
+    const html = this.env.ASSETS.fetch(new Request(`${this.config.publicUrl}${UI_HTML_PATH[page]}`)).then(async (res) => {
       if (!res.ok) {
-        this.settingsHtml = null;
-        throw new Error(`設定画面の HTML を読めません（${res.status}）。apps/web をビルドしてからデプロイしてください`);
+        this.uiHtml.delete(page);
+        throw new Error(`画面（${page}）の HTML を読めません（${res.status}）。apps/web をビルドしてからデプロイしてください`);
       }
       return res.text();
     });
-    return this.settingsHtml;
+    this.uiHtml.set(page, html);
+    return html;
   }
 
   private wake(at: Date) {

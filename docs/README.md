@@ -21,6 +21,7 @@
 | [auth.md](design/auth.md) | 登録・Passkey・Web のセッション・OAuth 認可サーバ |
 | [mcp.md](design/mcp.md) | Remote MCP（セッション・ツール・scope）、MCP Apps、MCP Events |
 | [sharing.md](design/sharing.md) | 共有設定、宛先の決め方、確認待ち、近況の配信と取得 |
+| [onboarding.md](design/onboarding.md) | 初期設定の流れ、AI の永続指示と保存状態 |
 | [security.md](design/security.md) | 信頼境界、Safety Filter、入口の防御、保持と削除 |
 | [server.md](design/server.md) | Workers・Durable Object・DB・マイグレーション・テスト |
 | [web.md](design/web.md) | Web 画面と MCP Apps の設定画面（React + Tailwind + Base UI）とアクセシビリティ |
