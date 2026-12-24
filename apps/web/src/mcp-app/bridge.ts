@@ -66,7 +66,7 @@ export class HostBridge {
 
   async initialize(name: string) {
     const r = await this.request<{ hostContext?: { theme?: "light" | "dark" } }>("ui/initialize", {
-      appInfo: { name, version: "3.2.0" },
+      appInfo: { name, version: "3.3.0" },
       appCapabilities: {},
       protocolVersion: PROTOCOL_VERSION,
     });
